@@ -9,6 +9,7 @@ mod bench_worker;
 mod glyph;
 mod log;
 mod mark;
+mod settings;
 mod style;
 #[cfg(test)]
 mod tests;
@@ -121,6 +122,9 @@ fn record_dir() -> std::path::PathBuf {
     }
 }
 
+/// The narrowest and shortest the window goes.
+const MIN_SIZE: [f32; 2] = [860.0, 640.0];
+
 /// The window's Wayland app_id and X11 class. The Linux desktop entry is named for it and names it
 /// again, so the desktop pairs the window with the entry's name and icon; macOS's bundle identifier
 /// is the same with '-' for '_', which Apple does not allow.
@@ -166,6 +170,7 @@ fn main() -> eframe::Result {
         stock_dirs: escapement_verge_probe::stock::search_dirs(),
         record_dir: record_dir(),
         cache: cache.clone(),
+        settings: settings::Settings::user_path(),
     };
 
     let options = eframe::NativeOptions {
@@ -173,7 +178,7 @@ fn main() -> eframe::Result {
             .with_title("Verge")
             .with_app_id(APP_ID)
             .with_inner_size([1080.0, 700.0])
-            .with_min_inner_size([860.0, 640.0])
+            .with_min_inner_size(MIN_SIZE)
             .with_drag_and_drop(true)
             .with_icon(Arc::new(icon())),
         ..Default::default()
@@ -315,18 +320,19 @@ fn desktop_reduces_motion() -> bool {
     false
 }
 
-/// Day or night as the desktop sets it. winit reports no system theme on Linux, so egui would stay
-/// on night there: read the XDG portal's colour-scheme setting at start, then follow its changes
-/// for as long as the app runs. Without a portal (no session bus, or no answer) the face stays on
-/// night, as before.
+/// Day or night as the desktop sets it, for the Desktop face choice. winit reports no system theme
+/// on Linux, so egui would stay on night there: read the XDG portal's colour-scheme setting at
+/// start, then follow its changes for as long as the app runs. Without a portal (no session bus,
+/// or no answer) Desktop wears night.
 #[cfg(target_os = "linux")]
 fn follow_desktop_face(ctx: &egui::Context) {
     fn apply(ctx: &egui::Context, mode: dark_light::Mode) {
-        match mode {
-            dark_light::Mode::Dark => ctx.set_theme(egui::Theme::Dark),
-            dark_light::Mode::Light => ctx.set_theme(egui::Theme::Light),
-            dark_light::Mode::Unspecified => {}
-        }
+        let theme = match mode {
+            dark_light::Mode::Dark => Some(egui::Theme::Dark),
+            dark_light::Mode::Light => Some(egui::Theme::Light),
+            dark_light::Mode::Unspecified => None,
+        };
+        style::set_desktop_face(ctx, theme);
     }
     match dark_light::detect() {
         Ok(mode) => apply(ctx, mode),

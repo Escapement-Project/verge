@@ -4,7 +4,7 @@
 //! A test that waits on the worker is bounded in frames, the window's own unit: the simulated
 //! bench runs an update in a few milliseconds of real time, so 400 frames is generous.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +21,7 @@ use escapement_verge_probe::version::StockVersion;
 
 use crate::app::{Config, STOCK, VergeApp};
 use crate::log::Log;
+use crate::settings::Settings;
 use crate::style;
 use crate::worker::{BatchEvent, Event, InstallEvent, Manual, ProgressEvent, Shared, Worker};
 use escapement_verge_probe::board::Board;
@@ -115,6 +116,7 @@ where
             stock_dirs,
             record_dir: std::env::temp_dir(),
             cache: None,
+            settings: None,
         },
     )
 }
@@ -351,6 +353,7 @@ fn manual_app(scenario: &str, release: bool) -> (VergeApp, Shared) {
             stock_dirs: vec![],
             record_dir: std::env::temp_dir(),
             cache: None,
+            settings: None,
         },
     );
     (app, backend)
@@ -856,6 +859,7 @@ fn pictures() {
             stock_dirs: vec![],
             record_dir: dir.clone(),
             cache: None,
+            settings: None,
         },
     );
     let mut h = rendered(app);
@@ -899,6 +903,7 @@ fn pictures() {
             stock_dirs: vec![],
             record_dir: dir.clone(),
             cache: None,
+            settings: None,
         },
     );
     let mut h = rendered(app);
@@ -941,6 +946,7 @@ fn pictures() {
             stock_dirs: vec![],
             record_dir: dir.clone(),
             cache: None,
+            settings: None,
         },
     );
     let mut h = rendered(app);
@@ -970,6 +976,7 @@ fn pictures() {
             stock_dirs: vec![],
             record_dir: dir.clone(),
             cache: None,
+            settings: None,
         },
     );
     let mut h = rendered(app);
@@ -1035,6 +1042,7 @@ fn window_logging(bus: SimBus, record_dir: PathBuf, release: bool, log: Log) -> 
             stock_dirs: vec![],
             record_dir,
             cache: None,
+            settings: None,
         },
     )
 }
@@ -1489,6 +1497,7 @@ fn a_batch_updates_units_as_they_arrive_and_records_each() {
             stock_dirs: vec![],
             record_dir: dir.clone(),
             cache: None,
+            settings: None,
         },
     );
     let mut h = harness(app);
@@ -1740,6 +1749,7 @@ fn a_question_about_a_unit_that_left_is_withdrawn() {
             stock_dirs: vec![],
             record_dir: std::env::temp_dir(),
             cache: None,
+            settings: None,
         },
     );
     let mut h = harness(app);
@@ -2357,6 +2367,7 @@ fn cached_app(scenario: &str, cache: &Cache) -> (VergeApp, SimHttp) {
             stock_dirs: vec![],
             record_dir: std::env::temp_dir(),
             cache: Some(cache.clone()),
+            settings: None,
         },
     );
     (app, http)
@@ -2591,6 +2602,7 @@ fn republished_app(name: &str) -> (VergeApp, Arc<std::sync::atomic::AtomicBool>,
             stock_dirs: vec![],
             record_dir: cache.root().to_path_buf(),
             cache: Some(cache.clone()),
+            settings: None,
         },
     );
     (app, switched, cache)
@@ -3948,6 +3960,7 @@ fn the_log_has_times_and_copies_whole() {
             stock_dirs: vec![],
             record_dir: std::env::temp_dir(),
             cache: None,
+            settings: None,
         },
     );
     // What each frame copies, kept: a click's frame is not the last of the step that makes it.
@@ -4024,10 +4037,88 @@ fn tab_goes_through_the_window_in_order() {
             .position(|l| l == label)
             .unwrap_or_else(|| panic!("{label} in {order:?}"))
     };
-    assert_eq!(&order[..5], ["Probes", "Batch", "Bench", "Rescan", "About"]);
+    assert_eq!(
+        &order[..8],
+        [
+            "Probes", "Batch", "Bench", "Rescan", "Desktop", "Day", "Night", "About"
+        ]
+    );
     assert!(at("Update to v0.3.0") < at("Show"), "{order:?}");
     assert_eq!(order.last().map(String::as_str), Some("Show"), "{order:?}");
     assert!(!order.iter().any(|l| l == "Resize panel"), "{order:?}");
+}
+
+/// A window that keeps its settings at `path`, with nothing attached.
+fn kept_app(path: &Path) -> VergeApp {
+    let backend: Shared = Arc::new(Mutex::new(Manual::default()));
+    VergeApp::new(
+        Box::new(backend),
+        Log::default(),
+        Config {
+            repo: repo(),
+            simulated: None,
+            stock_dirs: vec![],
+            record_dir: std::env::temp_dir(),
+            cache: None,
+            settings: Some(path.to_path_buf()),
+        },
+    )
+}
+
+/// A face the user picks is worn at once and is the next window's, whatever the desktop says.
+/// Desktop hands the face back to the desktop.
+#[test]
+fn a_chosen_face_is_worn_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("verge").join("verge-gui.json");
+    let mut h = harness(kept_app(&path));
+    h.run_steps(2);
+    assert_eq!(
+        h.ctx.theme(),
+        egui::Theme::Dark,
+        "the harness starts at night"
+    );
+    press(&mut h, "Day");
+    h.run_steps(2);
+    assert_eq!(h.ctx.theme(), egui::Theme::Light);
+
+    let mut next = harness(kept_app(&path));
+    style::set_desktop_face(&next.ctx, Some(egui::Theme::Dark));
+    next.run_steps(2);
+    assert_eq!(next.ctx.theme(), egui::Theme::Light);
+
+    press(&mut next, "Desktop");
+    next.run_steps(2);
+    assert_eq!(next.ctx.theme(), egui::Theme::Dark);
+    style::set_desktop_face(&next.ctx, Some(egui::Theme::Light));
+    next.run_steps(2);
+    assert_eq!(next.ctx.theme(), egui::Theme::Light);
+}
+
+/// The strip's last button stays inside its margin in the narrowest window.
+#[test]
+fn the_strip_fits_the_narrowest_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let [width, height] = crate::MIN_SIZE;
+    let mut h = Harness::builder()
+        .with_size(vec2(width, height))
+        .with_context_setup(still)
+        .build_ui_state(
+            |ui, app: &mut VergeApp| app.show(ui),
+            kept_app(&dir.path().join("verge-gui.json")),
+        );
+    h.run_steps(3);
+    let about = h.get_by_label("About").rect();
+    assert!(about.right() <= width - style::space::M, "{about:?}");
+}
+
+/// Settings the window cannot read give way to the defaults rather than keep it from opening.
+#[test]
+fn unreadable_settings_give_the_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("verge-gui.json");
+    std::fs::write(&path, r#"{"face": "dusk"}"#).unwrap();
+    assert_eq!(Settings::load(&path), Settings::default());
 }
 
 /// Escape closes About.
@@ -4070,6 +4161,7 @@ fn bench_records_a_standalone_units_dio_pins() {
             stock_dirs: vec![],
             record_dir: dir.clone(),
             cache: None,
+            settings: None,
         },
     );
     let mut h = harness(app);
@@ -4164,6 +4256,7 @@ fn entering_isp_mode_follows_the_rules_isp_enter_refuses_by() {
             stock_dirs: vec![dir.clone()],
             record_dir: std::env::temp_dir(),
             cache: None,
+            settings: None,
         },
     );
     let mut h = harness(app);

@@ -22,7 +22,8 @@ use escapement_verge_probe::{Path, Unit, offer};
 
 use crate::glyph::{self, Glyph};
 use crate::log::Log;
-use crate::style::{self, Face, Role, Status, space, text};
+use crate::settings::Settings;
+use crate::style::{self, Face, FaceChoice, Role, Status, space, text};
 use crate::worker::{
     Backend, BatchEvent, Event, InstallEvent, JobError, ProgressEvent, Request, Stopped,
 };
@@ -43,6 +44,8 @@ pub struct Config {
     /// Where the worker keeps the releases it downloads, so a question can say whether one has
     /// to be downloaded first.
     pub cache: Option<Cache>,
+    /// Where the window keeps its settings. Without one, a change lasts until the window closes.
+    pub settings: Option<PathBuf>,
 }
 
 /// The window's two views: one unit at a time, or a batch.
@@ -232,6 +235,9 @@ pub struct VergeApp {
     /// The width the strip's buttons took on the frame before, which the release line leaves
     /// them.
     strip_end: f32,
+    settings: Settings,
+    /// The face choice and the desktop's face the window last wore.
+    worn: (FaceChoice, Option<egui::Theme>),
 }
 
 /// The widest the Units and Batch views' column grows.
@@ -561,7 +567,11 @@ pub(crate) fn answers(ui: &mut Ui, confirm: &str, fill: Fill, narrow: bool) -> O
 
 /// One of a row of choices, the chosen one an ink fill with page text.
 pub(crate) fn choice_button(face: &Face, words: &str, chosen: bool) -> egui::Button<'static> {
-    let button = egui::Button::new(text(Role::Action, words)).selected(chosen);
+    choice_of(face, text(Role::Action, words), chosen)
+}
+
+fn choice_of(face: &Face, words: egui::RichText, chosen: bool) -> egui::Button<'static> {
+    let button = egui::Button::new(words).selected(chosen);
     if chosen {
         button.stroke(Stroke::new(1.0, face.ink))
     } else {
@@ -595,6 +605,11 @@ impl VergeApp {
         let stock = stock::newest_from(&config.stock_dirs);
         let batch_form = BatchForm::new(&config.record_dir);
         let bench = crate::bench::Bench::new(&config.record_dir);
+        let settings = config
+            .settings
+            .as_deref()
+            .map(Settings::load)
+            .unwrap_or_default();
         let mut app = VergeApp {
             backend,
             log,
@@ -628,6 +643,10 @@ impl VergeApp {
             restarted: None,
             log_height: 32.0,
             strip_end: 200.0,
+            settings,
+            // egui starts on the system's theme, which is what Desktop wears until the desktop's
+            // face is known.
+            worn: (FaceChoice::Desktop, None),
         };
         app.backend.send(Request::Detect);
         app.backend.send(Request::Release(None));
@@ -1138,6 +1157,7 @@ impl VergeApp {
     /// One frame of the window.
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        self.wear_face(&ctx);
         let now = ctx.input(|i| i.time);
         while let Some(event) = self.backend.try_recv() {
             self.handle(event, now);
@@ -1264,6 +1284,28 @@ impl VergeApp {
             self.about_open = open;
         }
         style::focus_ring(&ctx);
+    }
+
+    /// Wears the face the choice and the desktop's face ask for. The theme is set only when either
+    /// changes, so one set from outside the choice holds, as the tests' pictures set it.
+    fn wear_face(&mut self, ctx: &egui::Context) {
+        let asked = (self.settings.face, style::desktop_face(ctx));
+        if asked != self.worn {
+            ctx.set_theme(asked.0.preference(asked.1));
+            self.worn = asked;
+        }
+    }
+
+    fn choose_face(&mut self, choice: FaceChoice) {
+        self.settings.face = choice;
+        if let Some(path) = &self.config.settings
+            && let Err(error) = self.settings.save(path)
+        {
+            tracing::warn!(
+                "cannot keep the face in {}: {error}. It lasts until the window closes.",
+                path.display()
+            );
+        }
     }
 
     /// The Units and Batch views, which scroll in the central panel.
@@ -1393,6 +1435,25 @@ impl VergeApp {
                 self.rescan();
                 self.backend.send(Request::Release(self.tag.clone()));
             }
+            ui.add_space(space::M);
+            // A setting, not an action: small, and joined into one control so the strip still
+            // fits the narrowest window.
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.x = -1.0;
+                ui.spacing_mut().button_padding = vec2(space::S, space::XS);
+                for (choice, words) in FaceChoice::ALL {
+                    let chosen = self.settings.face == choice;
+                    let mut response = ui.add(choice_of(face, text(Role::Label, words), chosen));
+                    if choice == FaceChoice::Desktop {
+                        response = response.on_hover_text("Day or night as the desktop is set.");
+                    }
+                    if response.clicked() && !chosen {
+                        self.choose_face(choice);
+                        ui.ctx().request_repaint();
+                    }
+                }
+            });
+            ui.add_space(space::M);
             if outline(ui, "About", true).clicked() {
                 self.about_open = true;
             }

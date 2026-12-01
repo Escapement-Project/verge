@@ -4,7 +4,9 @@ verge-gui gives the verge command's update workflows a window: it updates probes
 in a batch. It also drives the DIO pins of both boards and records them, and on a Pro it switches
 the target supply and records energy captures. It comes in the same archive as verge, as Verge.app
 on macOS ([Getting started](getting-started.md#install-verge)). About, at the top right, gives its
-version and its licences.
+version and its licences. Beside it, Day and Night keep the window light or dark, and Desktop
+follows the desktop's setting. The app keeps the choice for its next launch, in
+`verge/verge-gui.json` in your config directory.
 
 ## Updating a probe
 

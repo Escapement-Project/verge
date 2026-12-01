@@ -19,10 +19,11 @@ The GUI takes its colours, type and icon from the Escapement Project's design to
 `gui/src/tokens.rs`, the fonts in `gui/fonts/` and the icons in `gui/icons/` are copies of files
 the project's site repository generates. The fonts are Saira, Hanken Grotesk and Martian Mono,
 under the SIL Open Font License. `gui/fonts/README.md` records their roles and licences, and how
-to check the copies against the site's build. The window shows the day or the night face as the
-system prefers, and follows a change while it runs. On Linux, where winit reports no preference,
-it reads the desktop's colour-scheme setting through the XDG portal with `dark-light`; without a
-portal it shows night.
+to check the copies against the site's build. The window wears the face the strip's Desktop, Day
+and Night choose, kept in `verge-gui.json` in the user's config directory (`gui/src/settings.rs`).
+Desktop shows the day or the night face as the system prefers, and follows a change while it runs.
+On Linux, where winit reports no preference, it reads the desktop's colour-scheme setting through
+the XDG portal with `dark-light`; without a portal it shows night.
 
 Verge's mark moves in two places: once at launch in the window's top strip, and in a loop above
 "Nothing" and "Plug in an MCU-Link" while nothing is attached. `gui/src/mark.rs` only draws it:

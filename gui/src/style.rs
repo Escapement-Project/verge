@@ -1,7 +1,7 @@
 //! Colour roles, spacing, and type by role, from the Escapement Project's design tokens.
 //!
 //! The colours come from [`crate::tokens`], a copy of the generated `tokens.rs`. The window shows
-//! the day or the night face as the system prefers, and every colour is read from the face on
+//! the day or the night face as [`FaceChoice`] picks it, and every colour is read from the face on
 //! show when it is drawn. Every font is OFL 1.1, a fixed instance the tokens' build cuts, with its
 //! licence in `fonts/`. They are inserted in front of egui's own families, so egui's fonts stay as
 //! fallbacks for any glyph they lack.
@@ -10,19 +10,69 @@ use std::sync::Arc;
 
 use egui::epaint::text::{FontData, FontDefinitions, FontFamily};
 use egui::{
-    Color32, Context, CornerRadius, FontId, RichText, Shadow, Stroke, TextStyle, Theme, Visuals,
+    Color32, Context, CornerRadius, FontId, Id, RichText, Shadow, Stroke, TextStyle, Theme,
+    ThemePreference, Visuals,
 };
+use serde::{Deserialize, Serialize};
 
 pub use crate::tokens::Face;
 use crate::tokens::{DAY, FOCUS_WIDTH, NIGHT, WASH};
 
-/// The colour roles of the face on show: day or night, as the system prefers.
+/// The colour roles of the face on show: day or night, as [`FaceChoice`] picks it.
 #[must_use]
 pub fn face(ctx: &Context) -> &'static Face {
     match ctx.theme() {
         Theme::Light => &DAY,
         Theme::Dark => &NIGHT,
     }
+}
+
+/// Which face the window wears: the desktop's, or one the user keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FaceChoice {
+    #[default]
+    Desktop,
+    Day,
+    Night,
+}
+
+impl FaceChoice {
+    /// Each choice and its words, in the order the strip shows them.
+    pub const ALL: [(FaceChoice, &'static str); 3] = [
+        (FaceChoice::Desktop, "Desktop"),
+        (FaceChoice::Day, "Day"),
+        (FaceChoice::Night, "Night"),
+    ];
+
+    /// The theme that wears this choice. `desktop` is the desktop's face where the window reads it
+    /// itself; elsewhere egui follows the system's.
+    #[must_use]
+    pub fn preference(self, desktop: Option<Theme>) -> ThemePreference {
+        match (self, desktop) {
+            (FaceChoice::Day, _) => ThemePreference::Light,
+            (FaceChoice::Night, _) => ThemePreference::Dark,
+            (FaceChoice::Desktop, Some(theme)) => theme.into(),
+            (FaceChoice::Desktop, None) => ThemePreference::System,
+        }
+    }
+}
+
+fn desktop_face_id() -> Id {
+    Id::unique("verge-desktop-face")
+}
+
+/// Records the desktop's face, read where winit reports none. `None` where the desktop says
+/// nothing.
+#[cfg(any(target_os = "linux", test))]
+pub fn set_desktop_face(ctx: &Context, theme: Option<Theme>) {
+    ctx.data_mut(|d| d.insert_temp(desktop_face_id(), theme));
+}
+
+#[must_use]
+pub fn desktop_face(ctx: &Context) -> Option<Theme> {
+    ctx.data(|d| d.get_temp::<Option<Theme>>(desktop_face_id()))
+        .flatten()
 }
 
 impl Face {

@@ -7,6 +7,11 @@ compatibility.
 
 ## [Unreleased]
 
+### Added
+
+- verge-gui has Day, Night and Desktop beside About: Day and Night keep the window light or dark,
+  and Desktop follows the desktop's setting. The choice is kept for the next launch.
+
 ### Fixed
 
 - verge-gui's About window shows its scroll bar at the window's edge, not beside the text.
