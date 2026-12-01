@@ -10,6 +10,7 @@ compatibility.
 ### Fixed
 
 - verge-gui's About window shows its scroll bar at the window's edge, not beside the text.
+- verge-gui's main view shows its scroll bar at the window's edge.
 
 ## [0.1.1] - 2026-12-01
 

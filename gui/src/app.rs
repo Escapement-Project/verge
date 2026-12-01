@@ -1280,22 +1280,30 @@ impl VergeApp {
                 )
                 .show(ui, |ui| self.unit_list(ui));
         }
+        // The right margin goes inside the scroll area, so its bar sits at the window's edge.
+        let margin = space::L as i8;
         egui::CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(face.page)
-                    .inner_margin(Margin::same(space::L as i8)),
-            )
+            .frame(Frame::new().fill(face.page).inner_margin(Margin {
+                right: 0,
+                ..Margin::same(margin)
+            }))
             .show(ui, |ui| {
-                ScrollArea::vertical().show(ui, |ui| {
-                    // Lines stay short enough to read on a wide window.
-                    ui.set_max_width(ui.available_width().min(COLUMN));
-                    match self.view {
-                        View::Units => self.main(ui, now),
-                        View::Batch => self.batch_view(ui, now),
-                        // Drawn by `show`, in panels of its own.
-                        View::Bench => {}
-                    }
+                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    Frame::new()
+                        .inner_margin(Margin {
+                            right: margin,
+                            ..Margin::ZERO
+                        })
+                        .show(ui, |ui| {
+                            // Lines stay short enough to read on a wide window.
+                            ui.set_max_width(ui.available_width().min(COLUMN));
+                            match self.view {
+                                View::Units => self.main(ui, now),
+                                View::Batch => self.batch_view(ui, now),
+                                // Drawn by `show`, in panels of its own.
+                                View::Bench => {}
+                            }
+                        });
                 });
             });
     }
