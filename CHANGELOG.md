@@ -7,6 +7,10 @@ compatibility.
 
 ## [Unreleased]
 
+### Fixed
+
+- verge-gui's About window shows its scroll bar at the window's edge, not beside the text.
+
 ## [0.1.1] - 2026-12-01
 
 Works with the Verge firmware v0.2.0, and with v0.1.0.

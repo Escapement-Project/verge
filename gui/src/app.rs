@@ -1238,7 +1238,9 @@ impl VergeApp {
                 // Wide enough for the licence texts' 80 columns, which break mid-sentence narrower.
                 .default_size(vec2(720.0, 420.0))
                 .show(&ctx, |ui| {
-                    ScrollArea::vertical().show(ui, |ui| {
+                    // Not shrunk to the text: widened past the licences' 80 columns, the window
+                    // would leave its scroll bar beside the text instead of at its own edge.
+                    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                         ui.label(
                             text(Role::Title, format!("Verge {} (verge-gui)", env!("CARGO_PKG_VERSION")))
                                 .color(face.ink),
