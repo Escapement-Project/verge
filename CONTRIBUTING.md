@@ -71,7 +71,7 @@ cargo run -p escapement-verge --features simulate -- --simulate stock update --y
 cargo run -p escapement-verge --features simulate -- --simulate arrivals batch --yes --count 3
 ```
 
-The scenarios are `bench`, `ours`, `stock`, `stock-old`, `stock-hid`, `daplink-rs`, `isp`,
+The scenarios are `bench`, `ours`, `stock`, `stock-old`, `stock-hid`, `daplink-rs`, `jlink`, `isp`,
 `isp-jumper`, `two-isp`, `ours-beside-isp`, `isp-ours`, `two-isp-ours`, `mini`, `isp-mini`, `busy`,
 `arrivals`, `pro`, `ours-pro`, `ours-pro-old-aux`, `ours-pro-edge-loss`, `ours-pro-j15`,
 `ours-pro-debugger`, `ours-pro-aux-taken`, `ours-pro-energy`, `ours-pro-energy-failed`,

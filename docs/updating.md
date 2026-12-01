@@ -13,8 +13,8 @@ four ways:
   uses.
 - A probe running daplink-rs, a Rust CMSIS-DAP firmware with an MCU-Link build, restarts into its
   bootloader on its own command.
-- Anything else needs the ISP jumper. Fit it before you plug the probe in: the bootloader reads the
-  pin as it starts.
+- Anything else needs the ISP jumper, the J-Link firmware that LinkServer ships included. Fit it
+  before you plug the probe in: the bootloader reads the pin as it starts.
 
 verge does not update a probe a debugger holds. Close the debugger first: `verge list` then shows
 the probe's way to update again.
@@ -22,9 +22,12 @@ the probe's way to update again.
 daplink-rs uses Arm's DAPLink USB ID, which other DAPLink probes share. verge recognises
 daplink-rs's MCU-Link build by its USB strings and leaves every other device with that ID alone.
 
-verge does not recognise a probe running the J-Link firmware that LinkServer ships for the
-MCU-Link. A probe running NXP's V2.x firmware, which speaks HID only, verge cannot ask what it
-runs: it lists the probe as probably running NXP's firmware, and a batch leaves it out.
+verge recognises a probe running the J-Link firmware that LinkServer ships for the MCU-Link by its
+USB ID alone. It doesn't open the probe, so the listing shows neither the board nor the firmware's
+version. The ISP jumper is its way to an update: J4 on the MCU-Link Pro.
+
+A probe running NXP's V2.x firmware, which speaks HID only, verge cannot ask what it runs: it lists
+the probe as probably running NXP's firmware, and a batch leaves it out.
 
 `verge` on its own lists each attached probe with the way verge would update it.
 

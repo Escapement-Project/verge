@@ -52,8 +52,7 @@ mculink-verge's README under "Releases".
 
 - Variant releases. A release carries one image, so a firmware build with a variant suffix, such
   as the `+armwire` reference build, cannot be published beside the build without one.
-- The J-Link firmware that LinkServer ships for the MCU-Link. The tool does not recognise a probe
-  running it.
+- Jumper-free entry into ISP from the J-Link firmware that LinkServer ships for the MCU-Link.
 - NXP's firmware V2.x, which speaks HID only. Its USB product string has not been recorded from a
   real probe. The simulator's is a guess, and so is the version the tool reads from it.
 

@@ -343,6 +343,7 @@ fn identity(unit: &Unit, face: &Face) -> (&'static str, Glyph, Option<Fill>) {
             firmware: Firmware::DaplinkRs { .. },
             ..
         } => ("daplink-rs", glyph::STOCK, Some(Fill::other(face))),
+        State::JLink => ("J-Link", glyph::STOCK, Some(Fill::other(face))),
         State::SwdJumper {
             firmware: Jumpered::Ours,
         }
@@ -1877,7 +1878,7 @@ impl VergeApp {
             }
             State::Unreadable { .. } => "Could not ask what it runs".to_owned(),
             State::Held { .. } => "Another program holds its CMSIS-DAP".to_owned(),
-            State::Probe { .. } => match offer(unit, &self.units).best() {
+            State::Probe { .. } | State::JLink => match offer(unit, &self.units).best() {
                 Some(Path::OursJumperFree | Path::StockJumperFree | Path::DaplinkRsJumperFree) => {
                     "Updates without the jumper"
                 }

@@ -2047,7 +2047,7 @@ fn refusal(unit: &Unit) -> Option<(String, bool)> {
             ),
             false,
         ),
-        State::Probe { .. } | State::SwdJumper { .. } if unit.verge().is_none() => (
+        State::Probe { .. } | State::SwdJumper { .. } | State::JLink if unit.verge().is_none() => (
             format!(
                 "{name} runs {}, not Verge. Bench needs Verge.",
                 firmware_label(unit)

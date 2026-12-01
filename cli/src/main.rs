@@ -1729,7 +1729,7 @@ fn already_in_isp<B: Bus>(bus: &B, units: &[&Unit]) -> anyhow::Error {
 
 fn bootloader<B: Bus>(bus: &B, serial: Option<&str>, stock: bool, cancel: &Cancel) -> Result<()> {
     let units = detect_named(bus, serial).context("looking for MCU-Links")?;
-    let running = |unit: &Unit| matches!(unit.state, State::Probe { .. });
+    let running = |unit: &Unit| matches!(unit.state, State::Probe { .. } | State::JLink);
     let in_isp: Vec<&Unit> = units.iter().filter(|unit| unit.is_bootloader()).collect();
     if serial.is_none() && !in_isp.is_empty() && !units.iter().any(running) {
         return Err(already_in_isp(bus, &in_isp));
@@ -1744,6 +1744,12 @@ fn bootloader<B: Bus>(bus: &B, serial: Option<&str>, stock: bool, cancel: &Cance
         bail!(
             "{}: verge does not work with the MCU-Link mini",
             unit_name(unit)
+        );
+    }
+    if unit.state == State::JLink {
+        bail!(
+            "The probe runs J-Link firmware. {}",
+            Path::Jumper.describe()
         );
     }
     if let Err(refused) = update::check_entry(unit, stock) {

@@ -134,6 +134,22 @@ fn list_is_the_default() {
         .stdout(predicate::str::is_match(r"\n +update +Jumper-free \(NXP's firmware\)").unwrap());
 }
 
+#[test]
+fn jlink_is_listed_with_the_isp_jumper_path() {
+    tool("jlink")
+        .args(["--serial", "001060000001", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("J-Link firmware for MCU-Link"))
+        .stdout(predicate::str::contains("not reported"))
+        .stdout(predicate::str::contains("ISP jumper"));
+    tool("jlink")
+        .args(["isp", "enter"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("fit the ISP jumper"));
+}
+
 /// Every label sits under the serials and every value under the states, whatever the line.
 #[test]
 fn list_lines_up_labels_and_values() {

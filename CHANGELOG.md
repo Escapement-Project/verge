@@ -11,6 +11,9 @@ compatibility.
 
 - verge-gui has Day, Night and Desktop beside About: Day and Night keep the window light or dark,
   and Desktop follows the desktop's setting. The choice is kept for the next launch.
+- verge recognises a probe running the J-Link firmware that LinkServer ships for the MCU-Link, by
+  its USB ID, and lists the ISP jumper as its way to an update. `verge isp enter` refuses it with
+  the same advice, and a batch leaves it out.
 
 ### Fixed
 
