@@ -2,7 +2,7 @@
 
 The Escapement Project's [contribution guide](https://github.com/Escapement-Project/.github/blob/main/CONTRIBUTING.md)
 applies here: issues, pull requests, commit messages, vendor firmware and the use of LLMs. This
-file adds what is particular to verge: how it is built and how to test it.
+file adds what is particular to verge: how it is built, how to test it, and its changelog.
 
 ## How it is built
 
@@ -122,3 +122,10 @@ The Windows build is checked by compiling it, not by running it:
 ```
 cargo check --workspace --all-targets --all-features --target x86_64-pc-windows-gnu
 ```
+
+## Keep the changelog current
+
+A change that a user of verge or verge-gui would notice adds an entry under Unreleased in
+[CHANGELOG.md](CHANGELOG.md), in the same commit. The entry goes under Added, Changed, Deprecated,
+Removed, Fixed or Security, as [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) sorts them.
+It says what changed for them; the commit says how.

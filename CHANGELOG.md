@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to verge and verge-gui are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and verge follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version can break
+compatibility.
+
+## [Unreleased]
+
+## [0.1.1] - 2026-12-01
+
+Works with the Verge firmware v0.2.0, and with v0.1.0.
+
+### Changed
+
+- Help and docs show probe serial numbers starting with `EV`, as firmware v0.2.0 reports them.
+- `verge dio record` and verge-gui's DIO panel no longer mention a bench tool's command marker.
+  Firmware v0.2.0 has none.
+
+## [0.1.0] - 2026-11-19
+
+The first release.
+
+[Unreleased]: https://github.com/Escapement-Project/verge/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Escapement-Project/verge/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/Escapement-Project/verge/releases/tag/v0.1.0
