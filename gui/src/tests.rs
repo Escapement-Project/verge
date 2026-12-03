@@ -1402,6 +1402,15 @@ fn pictures_of_the_fix_round(
     until(&mut h, "Measurements");
     steps(&mut h, 60);
     shoot(&mut h, "49a-bench-file-opened");
+    // The pointer's reading: on the trace, then resting on DIO3 until its pulse is measured.
+    h.hover_at(egui::pos2(540.0, 250.0));
+    steps(&mut h, 10);
+    shoot(&mut h, "49e-bench-file-reading-trace");
+    h.hover_at(egui::pos2(700.0, 432.0));
+    steps(&mut h, 60);
+    shoot(&mut h, "49f-bench-file-reading-dio");
+    h.hover_at(egui::pos2(5.0, 5.0));
+    steps(&mut h, 5);
     h.get_by_label_contains("step 3").scroll_to_me();
     steps(&mut h, 20);
     h.get_by_label_contains("step 3").click();

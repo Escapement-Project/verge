@@ -1812,6 +1812,7 @@ impl Bench {
         let graph = match trace {
             Some(trace) => Graph::new(&viewer, &mut self.state, &palette, trace)
                 .flag(flag)
+                .flag_word("under range")
                 .include_zero(true),
             None => Graph::lanes_only(&viewer, &mut self.state, &palette),
         }

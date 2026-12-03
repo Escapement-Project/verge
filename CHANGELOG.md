@@ -14,6 +14,9 @@ compatibility.
 - verge recognises a probe running the J-Link firmware that LinkServer ships for the MCU-Link, by
   its USB ID, and lists the ISP jumper as its way to an update. `verge isp enter` refuses it with
   the same advice, and a batch leaves it out.
+- verge-gui's graph reads the row under the pointer. On the trace it gives the value there, or the
+  range a column covers, with "under range" where those samples read under range. On a DIO lane
+  it gives the pulse's level and width, then its period, duty and frequency.
 
 ### Fixed
 
