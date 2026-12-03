@@ -3259,6 +3259,8 @@ mod tests {
     /// Frame time, data-to-screen latency and memory while a recording is written at 25,000 and at
     /// 100,000 pairs a second, for 30 s each, the frames paced at 60 a second; `VERGE_FIGURES_RATES`
     /// (comma-separated) and `VERGE_FIGURES_SECONDS` change them, and memory is sampled every 10 s.
+    /// `VERGE_FIGURES_POINTER` (`x,y` in points) holds the pointer there throughout, and
+    /// `VERGE_FIGURES_SHOT` saves the panel there 5 s in.
     /// A measurement, not a check: build for release and hold the process to one core, as verge's
     /// AGENTS.md asks.
     ///
@@ -3272,6 +3274,10 @@ mod tests {
             });
         let seconds: u32 =
             std::env::var("VERGE_FIGURES_SECONDS").map_or(30, |v| v.parse().unwrap());
+        let pointer = std::env::var("VERGE_FIGURES_POINTER")
+            .ok()
+            .map(|v| point(&v));
+        let mut shot = std::env::var("VERGE_FIGURES_SHOT").ok();
         for rate in rates {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("captures").join("live.tickwave");
@@ -3351,10 +3357,18 @@ mod tests {
                 if samples.len() < (start.elapsed().as_secs() / 10) as usize {
                     samples.push(rss() / 1024);
                 }
+                if let Some(at) = pointer {
+                    h.hover_at(at);
+                }
                 h.step();
-                h.render().unwrap();
+                let image = h.render().unwrap();
                 let done = Instant::now();
                 frames.push((done - t).as_secs_f64() * 1e3);
+                if start.elapsed() > Duration::from_secs(5)
+                    && let Some(path) = shot.take()
+                {
+                    image.save(path).unwrap();
+                }
                 arrivals.extend(arrived.try_iter());
                 let end = h
                     .state()
@@ -3389,6 +3403,148 @@ mod tests {
                 latencies.len(),
                 rss_start / 1024,
                 rss_end / 1024,
+            );
+        }
+    }
+
+    /// `x,y` in points.
+    fn point(v: &str) -> egui::Pos2 {
+        let (x, y) = v.split_once(',').unwrap();
+        egui::pos2(x.trim().parse().unwrap(), y.trim().parse().unwrap())
+    }
+
+    /// Frame time with the pointer on the graph of a finished recording: `VERGE_FIGURES_SECONDS`
+    /// (600) at the first of `VERGE_FIGURES_RATES` (100,000 pairs a second), DIO3 following the
+    /// pulses and the pairs under 1000 marked under range, as the panel opens it at 1080x700.
+    /// Five runs of 10 s, frames paced at 60 a second: the pointer off the graph, sweeping across
+    /// the trace and across DIO3, and resting on each, moved to another column every second. A
+    /// rest also gives the time from the move to the first frame whose reading isn't still
+    /// measuring. `VERGE_FIGURES_TRACE` and `VERGE_FIGURES_LANE` (`x,y`, the sweep's left end, 590
+    /// points wide) place the rows, and `VERGE_FIGURES_SHOT` saves the opened graph there. Build
+    /// for release and hold the process to one core.
+    ///
+    ///     taskset -c 0 cargo test --release -p escapement-verge-gui pointer_figures -- --ignored --nocapture
+    #[test]
+    #[ignore = "a measurement: run in release on one core"]
+    fn pointer_figures() {
+        let rate: u32 = std::env::var("VERGE_FIGURES_RATES").map_or(100_000, |v| {
+            v.split(',').next().unwrap().trim().parse().unwrap()
+        });
+        let seconds: u32 =
+            std::env::var("VERGE_FIGURES_SECONDS").map_or(600, |v| v.parse().unwrap());
+        let trace = point(&std::env::var("VERGE_FIGURES_TRACE").unwrap_or("450,250".into()));
+        let lane = point(&std::env::var("VERGE_FIGURES_LANE").unwrap_or("450,474".into()));
+        let width = 590;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("finished.tickwave");
+        let mut stream = messages(rate, rate * seconds, pulses, true, &[]);
+        for message in &mut stream {
+            if let Message::Pairs(p) = message {
+                for pair in &mut p.pairs {
+                    pair.under_range = pair.current_code < 1000;
+                }
+            }
+        }
+        write(&path, &stream);
+        drop(stream);
+        let mut bench = Bench::new(dir.path());
+        bench.open(path);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1080.0, 700.0))
+            .with_context_setup(crate::style::install)
+            .wgpu()
+            .build_ui_state(
+                |ui, b: &mut Bench| {
+                    b.show(ui, &[], &mut None, &mut crate::worker::Manual::default())
+                },
+                bench,
+            );
+        let opened = Instant::now();
+        while h.state().answer().is_none() {
+            assert!(opened.elapsed() < Duration::from_secs(120), "never shown");
+            h.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..120 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        if let Ok(shot) = std::env::var("VERGE_FIGURES_SHOT") {
+            h.render().unwrap().save(shot).unwrap();
+        }
+        // The reading the probe shows for a row, by its name, from the AccessKit tree.
+        let reading = |h: &Harness<'_, Bench>, row: &str| {
+            h.query_all_by_role(egui::Role::Label)
+                .filter_map(|n| {
+                    let node = n.accesskit_node();
+                    node.label().or_else(|| node.value())
+                })
+                .find(|l| l.starts_with(row))
+        };
+        let pct = |v: &mut Vec<f64>, p: f64| {
+            v.sort_by(f64::total_cmp);
+            v.get(((v.len() as f64 - 1.0) * p).round() as usize)
+                .copied()
+                .unwrap_or(f64::NAN)
+        };
+        let frame = Duration::from_secs_f64(1.0 / 60.0);
+        let runs = [
+            ("off the graph", None, false, ""),
+            ("sweeping the trace", Some(trace), false, "I: "),
+            ("sweeping DIO3", Some(lane), false, "DIO3: "),
+            ("resting on the trace", Some(trace), true, "I: "),
+            ("resting on DIO3", Some(lane), true, "DIO3: "),
+        ];
+        for (name, at, rest, row) in runs {
+            let (mut frames, mut settled, mut read, mut flagged) = (Vec::new(), Vec::new(), 0, 0);
+            let mut moved: Option<Instant> = None;
+            let start = Instant::now();
+            let mut next = Instant::now();
+            let mut n = 0u32;
+            while start.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                next += frame;
+                let pos = match at {
+                    None => egui::pos2(1060.0, 20.0),
+                    // A rest moves on every second, to columns 97 points apart.
+                    Some(p) if rest => egui::pos2(p.x + ((n / 60) * 97 % width) as f32, p.y),
+                    Some(p) => egui::pos2(p.x + (n * 4 % width) as f32, p.y),
+                };
+                if rest && n.is_multiple_of(60) {
+                    moved = Some(Instant::now());
+                }
+                h.hover_at(pos);
+                let t = Instant::now();
+                h.step();
+                h.render().unwrap();
+                let done = Instant::now();
+                frames.push((done - t).as_secs_f64() * 1e3);
+                if !row.is_empty()
+                    && let Some(label) = reading(&h, row)
+                {
+                    read += 1;
+                    if label.contains("under range") {
+                        flagged += 1;
+                    }
+                    if let Some(at) = moved
+                        && !label.contains("measuring")
+                    {
+                        settled.push((done - at).as_secs_f64() * 1e3);
+                        moved = None;
+                    }
+                }
+                n += 1;
+            }
+            eprintln!(
+                "{rate} pairs/s, {seconds} s finished, {name}: frame {:.2} / {:.2} ms (median / \
+                 p95, {} frames); a reading in {read} frames, {flagged} of them under range; \
+                 settled {:.1} / {:.1} ms after a move ({} moves)",
+                pct(&mut frames, 0.5),
+                pct(&mut frames, 0.95),
+                frames.len(),
+                pct(&mut settled, 0.5),
+                pct(&mut settled, 0.95),
+                settled.len(),
             );
         }
     }
