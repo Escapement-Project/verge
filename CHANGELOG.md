@@ -7,6 +7,10 @@ compatibility.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
+cJTAG needs the Verge firmware v0.3.0. The rest works with v0.2.1 too.
+
 ### Added
 
 - verge-gui has Day, Night and Desktop beside About: Day and Night keep the window light or dark,
@@ -42,6 +46,7 @@ Works with the Verge firmware v0.2.0, and with v0.1.0.
 
 The first release.
 
-[Unreleased]: https://github.com/Escapement-Project/verge/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Escapement-Project/verge/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Escapement-Project/verge/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Escapement-Project/verge/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Escapement-Project/verge/releases/tag/v0.1.0
