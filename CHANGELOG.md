@@ -7,6 +7,10 @@ compatibility.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+cJTAG needs the Verge firmware v0.3.0. The rest works with v0.2.1 too.
+
 ### Added
 
 - In verge-gui, dragging along the graph's time axis selects an interval, and so does dragging
@@ -27,8 +31,9 @@ compatibility.
 
 ### Fixed
 
+- Save as in verge-gui's Bench refuses the open recording's own file. Choosing it used to empty the
+  recording.
 - On macOS, verge-gui's window keeps updating while one of Bench's file dialogs is open.
-- Bench's Save as refuses the open recording's own file, which it used to leave empty.
 
 ## [0.2.0] - 2026-12-23
 
@@ -69,7 +74,8 @@ Works with the Verge firmware v0.2.0, and with v0.1.0.
 
 The first release.
 
-[Unreleased]: https://github.com/Escapement-Project/verge/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Escapement-Project/verge/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Escapement-Project/verge/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Escapement-Project/verge/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Escapement-Project/verge/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Escapement-Project/verge/releases/tag/v0.1.0
