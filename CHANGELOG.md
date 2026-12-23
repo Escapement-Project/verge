@@ -28,6 +28,7 @@ compatibility.
 ### Fixed
 
 - On macOS, verge-gui's window keeps updating while one of Bench's file dialogs is open.
+- Bench's Save as refuses the open recording's own file, which it used to leave empty.
 
 ## [0.2.0] - 2026-12-23
 

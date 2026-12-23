@@ -1991,6 +1991,7 @@ dependencies = [
  "humantime",
  "image",
  "jiff 1.0.1",
+ "same-file",
  "serde_json",
  "tempfile",
  "tracing",

@@ -606,6 +606,13 @@ impl Bench {
         match action {
             FileAction::Open => self.open(file),
             FileAction::Save(from) => self.work(move || {
+                // Opening the copy to write it would empty the recording.
+                if file.exists() && same_file::is_same_file(&from, &file)? {
+                    anyhow::bail!(
+                        "{} is the open recording. Save it under another name.",
+                        file.display()
+                    );
+                }
                 std::fs::copy(&from, &file)?;
                 Ok(saved(&file))
             }),
@@ -3470,6 +3477,32 @@ mod tests {
         let chosen = from.clone();
         answer(&mut bench, FileAction::Open, move || Some(chosen));
         assert_eq!(bench.to_open.as_ref(), Some(&from));
+    }
+
+    /// Save as refuses the open recording's own file, under its name or another for the same file,
+    /// and leaves it whole. Another file it replaces.
+    #[test]
+    fn a_recording_is_never_saved_over_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("from.tickwave");
+        write(&from, &messages(1000, 3_000, pulses, false, &[]));
+        let whole = std::fs::read(&from).unwrap();
+        let linked = dir.path().join("linked.tickwave");
+        std::fs::hard_link(&from, &linked).unwrap();
+        let mut bench = Bench::new(dir.path());
+        for to in [from.clone(), linked] {
+            answer(&mut bench, FileAction::Save(from.clone()), move || Some(to));
+            assert!(std::fs::read(&from).unwrap() == whole, "the recording");
+            assert!(bench.take_failure());
+            let notice = bench.notice.take().unwrap();
+            assert!(notice.contains("is the open recording"), "{notice}");
+        }
+        let other = dir.path().join("other.tickwave");
+        std::fs::write(&other, "older").unwrap();
+        let to = other.clone();
+        answer(&mut bench, FileAction::Save(from), move || Some(to));
+        assert!(std::fs::read(&other).unwrap() == whole, "the copy");
+        assert!(!bench.take_failure());
     }
 
     /// A recording waiting to be compacted waits for the dialog too: the file it gives needs the
