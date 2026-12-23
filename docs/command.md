@@ -118,7 +118,7 @@ resumes any halted core when it finishes.
 | `ADDRESS` | the first address: decimal, `0x` hexadecimal, `0o` octal or `0b` binary |
 | `WORDS` | how many values to read |
 | `--chip CHIP` | the target chip, as probe-rs names it |
-| `--protocol` | the wire: `swd`, the default, `jtag` or `cjtag`. cJTAG works on a probe running Verge |
+| `--protocol` | the wire: `swd`, the default, `jtag` or `cjtag`. cJTAG needs a probe running Verge v0.3.0 or later |
 | `--cjtag-format FORMAT` | with `cjtag`, the scan format to connect in: `oscan1`, the default, `oscan2`, `oscan5` or `oscan6`. Ask only for a format the target has: nothing checks it, and a target without the format has not been tried. [Wires and clocks](https://github.com/Escapement-Project/mculink-verge/blob/HEAD/docs/wires.md#cjtag) says what each format gains |
 | `--speed KHZ` | the wire clock in kHz; the probe's default when left out |
 | `--time` | print the attach and read times on stderr |

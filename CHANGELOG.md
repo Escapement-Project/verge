@@ -18,6 +18,11 @@ compatibility.
   range a column covers, with "under range" where those samples read under range. On a DIO lane
   it gives the pulse's level and width, then its period, duty and frequency.
 
+### Changed
+
+- `verge read --protocol cjtag` speaks the cJTAG commands of the Verge firmware v0.3.0. On an older
+  build it stops and says to update the probe.
+
 ### Fixed
 
 - verge-gui's About window shows its scroll bar at the window's edge, not beside the text.

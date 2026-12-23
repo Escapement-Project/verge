@@ -169,7 +169,7 @@ enum Command {
     /// Read target memory through a probe over SWD, JTAG or cJTAG, as probe-rs's read does.
     ///
     /// Prints probe-rs's hex table on stdout and nothing else: each line is its address and eight
-    /// values, four for b64. cJTAG works on a probe running Verge.
+    /// values, four for b64. cJTAG needs a probe running Verge v0.3.0 or later.
     Read(read::ReadArgs),
     /// Read an image file and say what it puts into flash. Touches no USB device.
     Inspect {

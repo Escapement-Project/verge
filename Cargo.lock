@@ -1986,8 +1986,8 @@ dependencies = [
 
 [[package]]
 name = "escapement-verge-probe"
-version = "0.4.0"
-source = "git+https://github.com/Escapement-Project/verge-probe#fcaee39857171987173e224472aa3ee2ce2f2bb6"
+version = "0.5.0"
+source = "git+https://github.com/Escapement-Project/verge-probe#1ba91dcf3bc8b37d971e0fe0aa26cc30236631b7"
 dependencies = [
  "csv",
  "dirs",
@@ -4576,7 +4576,7 @@ checksum = "9a65843dfefbafd3c879c683306959a6de478443ffe9c9adf02f5976432402d7"
 [[package]]
 name = "probe-rs"
 version = "0.32.0"
-source = "git+https://github.com/CordlessCoder/probe-rs?rev=fc3d3095f3f05c18c366e00ac180646f87aed786#fc3d3095f3f05c18c366e00ac180646f87aed786"
+source = "git+https://github.com/CordlessCoder/probe-rs?rev=39dc5ce1bbba7ac2ed8e8e19b242b646eaf272bd#39dc5ce1bbba7ac2ed8e8e19b242b646eaf272bd"
 dependencies = [
  "anyhow",
  "bincode",
@@ -4610,7 +4610,7 @@ dependencies = [
 [[package]]
 name = "probe-rs-target"
 version = "0.32.0"
-source = "git+https://github.com/CordlessCoder/probe-rs?rev=fc3d3095f3f05c18c366e00ac180646f87aed786#fc3d3095f3f05c18c366e00ac180646f87aed786"
+source = "git+https://github.com/CordlessCoder/probe-rs?rev=39dc5ce1bbba7ac2ed8e8e19b242b646eaf272bd#39dc5ce1bbba7ac2ed8e8e19b242b646eaf272bd"
 dependencies = [
  "base64 0.23.1",
  "bincode",
