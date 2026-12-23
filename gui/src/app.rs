@@ -2,12 +2,13 @@
 //! the log along the bottom.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
 use egui::{
     Color32, CornerRadius, Frame, Margin, ScrollArea, Stroke, Ui, ViewportCommand, pos2, vec2,
 };
+use escapement_tickwave_desktop::rfd::AsyncFileDialog;
+use escapement_tickwave_desktop::{FaceChoice, KeptFace, NIGHT, Pending, motion, picker};
 use escapement_verge_probe::board::{self, Board};
 use escapement_verge_probe::cache::Cache;
 use escapement_verge_probe::detect::{DENIED, Firmware, Guess, Hardware, Jumpered, State};
@@ -22,8 +23,7 @@ use escapement_verge_probe::{Path, Unit, offer};
 
 use crate::glyph::{self, Glyph};
 use crate::log::Log;
-use crate::settings::Settings;
-use crate::style::{self, Face, FaceChoice, Role, Status, space, text};
+use crate::style::{self, Face, Role, Status, space, text};
 use crate::worker::{
     Backend, BatchEvent, Event, InstallEvent, JobError, ProgressEvent, Request, Stopped,
 };
@@ -219,7 +219,7 @@ pub struct VergeApp {
     close_pending: bool,
     log_open: bool,
     about_open: bool,
-    picker: Option<Receiver<Option<PathBuf>>>,
+    picker: Option<Pending<Option<PathBuf>>>,
     notice: Option<String>,
     view: View,
     batch_form: BatchForm,
@@ -235,9 +235,7 @@ pub struct VergeApp {
     /// The width the strip's buttons took on the frame before, which the release line leaves
     /// them.
     strip_end: f32,
-    settings: Settings,
-    /// The face choice and the desktop's face the window last wore.
-    worn: (FaceChoice, Option<egui::Theme>),
+    kept_face: KeptFace,
 }
 
 /// The widest the Units and Batch views' column grows.
@@ -321,7 +319,7 @@ pub(crate) fn board_label(unit: &Unit) -> Option<String> {
 
 /// What the unit runs, as its row names it: "Verge 26ea505", "NXP's firmware V3.172".
 pub(crate) fn firmware_label(unit: &Unit) -> String {
-    let (word, ..) = identity(unit, &crate::tokens::NIGHT);
+    let (word, ..) = identity(unit, &NIGHT);
     match version_of(unit) {
         Some(version) => format!("{word} {version}"),
         None => word.to_owned(),
@@ -606,11 +604,7 @@ impl VergeApp {
         let stock = stock::newest_from(&config.stock_dirs);
         let batch_form = BatchForm::new(&config.record_dir);
         let bench = crate::bench::Bench::new(&config.record_dir);
-        let settings = config
-            .settings
-            .as_deref()
-            .map(Settings::load)
-            .unwrap_or_default();
+        let kept_face = KeptFace::load(config.settings.clone());
         let mut app = VergeApp {
             backend,
             log,
@@ -644,10 +638,7 @@ impl VergeApp {
             restarted: None,
             log_height: 32.0,
             strip_end: 200.0,
-            settings,
-            // egui starts on the system's theme, which is what Desktop wears until the desktop's
-            // face is known.
-            worn: (FaceChoice::Desktop, None),
+            kept_face,
         };
         app.backend.send(Request::Detect);
         app.backend.send(Request::Release(None));
@@ -657,6 +648,16 @@ impl VergeApp {
     #[cfg(test)]
     pub(crate) fn bench_mut(&mut self) -> &mut crate::bench::Bench {
         &mut self.bench
+    }
+
+    /// Stands for the open file dialog, which `answer` ends.
+    #[cfg(test)]
+    pub(crate) fn hold_picker(
+        &mut self,
+        ctx: &egui::Context,
+        answer: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) {
+        self.picker = Some(Pending::spawn(ctx, "file dialog", answer).unwrap());
     }
 
     /// Whether an update or a batch is running, which holds the window open.
@@ -872,36 +873,26 @@ impl VergeApp {
         if self.picker.is_some() {
             return;
         }
-        // The dialog is created on the window's thread, which macOS requires, and waited for on
-        // another, so the window keeps drawing while it is open.
-        let dialog = rfd::AsyncFileDialog::new()
+        let dialog = AsyncFileDialog::new()
             .set_title("Pick a firmware image")
             .add_filter("Firmware image", &["s19", "srec", "elf"])
-            .add_filter("Any file", &["*"])
-            .pick_file();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let picked = pollster::block_on(dialog).map(|handle| handle.path().to_path_buf());
-            let _ = tx.send(picked);
-            ctx.request_repaint();
-        });
-        self.picker = Some(rx);
+            .add_filter("Any file", &["*"]);
+        match picker::pick_file(ctx, dialog) {
+            Ok(picker) => self.picker = Some(picker),
+            Err(error) => {
+                tracing::error!("opening the file dialog: {error}");
+                self.notice = Some(format!("The file dialog did not open: {error}"));
+            }
+        }
     }
 
     fn poll_picker(&mut self) {
-        let Some(picker) = &self.picker else {
+        let Some(answer) = self.picker.as_ref().and_then(Pending::poll) else {
             return;
         };
-        match picker.try_recv() {
-            Ok(picked) => {
-                self.picker = None;
-                if let Some(path) = picked {
-                    self.take_file(path);
-                }
-            }
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => self.picker = None,
+        self.picker = None;
+        if let Ok(Some(path)) = answer {
+            self.take_file(path);
         }
     }
 
@@ -1158,7 +1149,7 @@ impl VergeApp {
     /// One frame of the window.
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        self.wear_face(&ctx);
+        self.kept_face.wear(&ctx);
         let now = ctx.input(|i| i.time);
         while let Some(event) = self.backend.try_recv() {
             self.handle(event, now);
@@ -1285,28 +1276,6 @@ impl VergeApp {
             self.about_open = open;
         }
         style::focus_ring(&ctx);
-    }
-
-    /// Wears the face the choice and the desktop's face ask for. The theme is set only when either
-    /// changes, so one set from outside the choice holds, as the tests' pictures set it.
-    fn wear_face(&mut self, ctx: &egui::Context) {
-        let asked = (self.settings.face, style::desktop_face(ctx));
-        if asked != self.worn {
-            ctx.set_theme(asked.0.preference(asked.1));
-            self.worn = asked;
-        }
-    }
-
-    fn choose_face(&mut self, choice: FaceChoice) {
-        self.settings.face = choice;
-        if let Some(path) = &self.config.settings
-            && let Err(error) = self.settings.save(path)
-        {
-            tracing::warn!(
-                "cannot keep the face in {}: {error}. It lasts until the window closes.",
-                path.display()
-            );
-        }
     }
 
     /// The Units and Batch views, which scroll in the central panel.
@@ -1443,13 +1412,13 @@ impl VergeApp {
                 ui.spacing_mut().item_spacing.x = -1.0;
                 ui.spacing_mut().button_padding = vec2(space::S, space::XS);
                 for (choice, words) in FaceChoice::ALL {
-                    let chosen = self.settings.face == choice;
+                    let chosen = self.kept_face.choice() == choice;
                     let mut response = ui.add(choice_of(face, text(Role::Label, words), chosen));
                     if choice == FaceChoice::Desktop {
                         response = response.on_hover_text("Day or night as the desktop is set.");
                     }
                     if response.clicked() && !chosen {
-                        self.choose_face(choice);
+                        self.kept_face.choose(choice);
                         ui.ctx().request_repaint();
                     }
                 }
@@ -1642,7 +1611,7 @@ impl VergeApp {
                 if let Some(t) = waiting {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
-                    let moving = crate::mark::motion(ui.ctx());
+                    let moving = motion(ui.ctx());
                     let at = if moving {
                         crate::mark::at(t)
                     } else {

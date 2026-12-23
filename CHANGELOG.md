@@ -22,6 +22,12 @@ compatibility.
 - The graph's vertical axis moves and zooms only with Fit Y off.
 - Markers show in a lane above the graph's rows, not as lines across them. The marker you pick has
   its line across the rows. You can pick one in the lane as well as in the list.
+- In verge-gui, the ring around the control that has the keyboard's focus shows once you press a
+  key, and hides when you click. A text field you type in always has it.
+
+### Fixed
+
+- On macOS, verge-gui's window keeps updating while one of Bench's file dialogs is open.
 
 ## [0.2.0] - 2026-12-23
 

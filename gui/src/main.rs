@@ -9,19 +9,15 @@ mod bench_worker;
 mod glyph;
 mod log;
 mod mark;
-mod settings;
 mod style;
 #[cfg(test)]
 mod tests;
-// A copy of the design tokens' generated file, kept byte for byte so that the site's
-// `design/build.py --check` can compare it. Not every role is drawn.
-#[allow(dead_code)]
-mod tokens;
 mod worker;
 
 use std::sync::{Arc, OnceLock};
 
 use clap::Parser;
+use escapement_tickwave_desktop::{follow_desktop_face, follow_desktop_motion};
 use escapement_verge_probe::cache::Cache;
 use escapement_verge_probe::release::{DEFAULT_REPO, GitHub, Repo, Ureq};
 #[cfg(feature = "simulate")]
@@ -122,6 +118,13 @@ fn record_dir() -> std::path::PathBuf {
     }
 }
 
+/// Where the window keeps its settings: `verge/verge-gui.json` in the user's config directory,
+/// `~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows. `None`
+/// where the system names none.
+fn settings_path() -> Option<std::path::PathBuf> {
+    dirs::config_dir().map(|dir| dir.join("verge").join("verge-gui.json"))
+}
+
 /// The narrowest and shortest the window goes.
 const MIN_SIZE: [f32; 2] = [860.0, 640.0];
 
@@ -170,7 +173,7 @@ fn main() -> eframe::Result {
         stock_dirs: escapement_verge_probe::stock::search_dirs(),
         record_dir: record_dir(),
         cache: cache.clone(),
-        settings: settings::Settings::user_path(),
+        settings: settings_path(),
     };
 
     let options = eframe::NativeOptions {
@@ -200,7 +203,6 @@ fn main() -> eframe::Result {
         Box::new(move |creation| {
             let ctx = creation.egui_ctx.clone();
             style::install(&ctx);
-            #[cfg(target_os = "linux")]
             follow_desktop_face(&ctx);
             follow_desktop_motion(&ctx);
             log.set_repaint(ctx.clone());
@@ -227,132 +229,4 @@ fn main() -> eframe::Result {
             Ok(Box::new(VergeApp::new(Box::new(worker), log, config)))
         }),
     )
-}
-
-/// The XDG portal's `reduced-motion` setting: 1 when the desktop asks for reduced motion.
-#[cfg(target_os = "linux")]
-fn portal_reduced_motion(connection: &zbus::blocking::Connection) -> zbus::Result<u32> {
-    let reply = connection.call_method(
-        Some("org.freedesktop.portal.Desktop"),
-        "/org/freedesktop/portal/desktop",
-        Some("org.freedesktop.portal.Settings"),
-        "ReadOne",
-        &("org.freedesktop.appearance", "reduced-motion"),
-    )?;
-    let value: zbus::zvariant::OwnedValue = reply.body().deserialize()?;
-    Ok(u32::try_from(value)?)
-}
-
-/// How often the window reads the desktop's reduced-motion setting again.
-const MOTION_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// Holds the window still while the desktop asks for reduced motion: read at start, then again
-/// every [`MOTION_EVERY`] on a thread of its own, so a change made while the window runs is
-/// followed.
-fn follow_desktop_motion(ctx: &egui::Context) {
-    let mut reads = motion_reader();
-    let mut reduced = reads();
-    mark::set_motion(ctx, !reduced);
-    let ctx = ctx.clone();
-    let watcher = std::thread::Builder::new()
-        .name("motion".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(MOTION_EVERY);
-                let now = reads();
-                if now != reduced {
-                    reduced = now;
-                    mark::set_motion(&ctx, !reduced);
-                    ctx.request_repaint();
-                }
-            }
-        });
-    if let Err(error) = watcher {
-        tracing::debug!("not following the desktop's motion setting: {error}");
-    }
-}
-
-/// Reads whether the desktop asks for reduced motion, through one session bus connection kept for
-/// as long as the window follows the setting. Without a portal, or with one too old to have the
-/// setting, the window moves.
-#[cfg(target_os = "linux")]
-fn motion_reader() -> impl FnMut() -> bool + Send + 'static {
-    let connection = zbus::blocking::Connection::session()
-        .inspect_err(|error| tracing::debug!("no session bus for the motion setting: {error}"))
-        .ok();
-    move || match connection.as_ref().map(portal_reduced_motion) {
-        Some(Ok(setting)) => setting == 1,
-        Some(Err(error)) => {
-            tracing::debug!("no reduced-motion setting: {error}");
-            false
-        }
-        None => false,
-    }
-}
-
-/// Reads whether the desktop asks for reduced motion.
-#[cfg(not(target_os = "linux"))]
-fn motion_reader() -> impl FnMut() -> bool + Send + 'static {
-    desktop_reduces_motion
-}
-
-/// Whether Windows' animation setting is off ("Animation effects", or "Show animations in Windows"
-/// before Windows 11). If it cannot be read, the window moves.
-#[cfg(target_os = "windows")]
-fn desktop_reduces_motion() -> bool {
-    match windows::UI::ViewManagement::UISettings::new().and_then(|ui| ui.AnimationsEnabled()) {
-        Ok(enabled) => !enabled,
-        Err(error) => {
-            tracing::debug!("no animation setting: {error}");
-            false
-        }
-    }
-}
-
-/// Whether "Reduce motion" is on in macOS's accessibility settings.
-#[cfg(target_os = "macos")]
-fn desktop_reduces_motion() -> bool {
-    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-fn desktop_reduces_motion() -> bool {
-    false
-}
-
-/// Day or night as the desktop sets it, for the Desktop face choice. winit reports no system theme
-/// on Linux, so egui would stay on night there: read the XDG portal's colour-scheme setting at
-/// start, then follow its changes for as long as the app runs. Without a portal (no session bus,
-/// or no answer) Desktop wears night.
-#[cfg(target_os = "linux")]
-fn follow_desktop_face(ctx: &egui::Context) {
-    fn apply(ctx: &egui::Context, mode: dark_light::Mode) {
-        let theme = match mode {
-            dark_light::Mode::Dark => Some(egui::Theme::Dark),
-            dark_light::Mode::Light => Some(egui::Theme::Light),
-            dark_light::Mode::Unspecified => None,
-        };
-        style::set_desktop_face(ctx, theme);
-    }
-    match dark_light::detect() {
-        Ok(mode) => apply(ctx, mode),
-        Err(error) => {
-            tracing::debug!("no desktop face: {error}");
-            return;
-        }
-    }
-    let watcher = match dark_light::subscribe() {
-        Ok(watcher) => watcher,
-        Err(error) => {
-            tracing::debug!("no desktop face changes: {error}");
-            return;
-        }
-    };
-    let ctx = ctx.clone();
-    std::thread::spawn(move || {
-        for mode in watcher.iter() {
-            apply(&ctx, mode);
-            ctx.request_repaint();
-        }
-    });
 }

@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use egui::{Role, ViewportCommand, ViewportEvent, ViewportId, vec2};
+use egui::{Color32, Role, ViewportCommand, ViewportEvent, ViewportId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use escapement_tickwave_desktop::{DAY, FOCUS_WIDTH, NIGHT, set_desktop_face, set_motion};
 use escapement_verge_probe::Unit;
 use escapement_verge_probe::cache::Cache;
 use escapement_verge_probe::release::{Download, GitHub, Repo};
@@ -21,7 +22,6 @@ use escapement_verge_probe::version::StockVersion;
 
 use crate::app::{Config, STOCK, VergeApp};
 use crate::log::Log;
-use crate::settings::Settings;
 use crate::style;
 use crate::worker::{BatchEvent, Event, InstallEvent, Manual, ProgressEvent, Shared, Worker};
 use escapement_verge_probe::board::Board;
@@ -124,7 +124,7 @@ where
 /// The style, with Verge's mark held still: what a test sees must not depend on the frame it looks.
 fn still(ctx: &egui::Context) {
     style::install(ctx);
-    crate::mark::set_motion(ctx, false);
+    set_motion(ctx, false);
 }
 
 fn harness(app: VergeApp) -> Harness<'static, VergeApp> {
@@ -460,14 +460,30 @@ fn a_release_lookup_that_fails_says_so() {
     );
 }
 
+/// WCAG contrast ratio between two colours.
+fn contrast(a: Color32, b: Color32) -> f32 {
+    fn luminance(c: Color32) -> f32 {
+        let channel = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.040_45 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    }
+    let (la, lb) = (luminance(a), luminance(b));
+    let (light, dark) = if la > lb { (la, lb) } else { (lb, la) };
+    (light + 0.05) / (dark + 0.05)
+}
+
+/// Words read on each of the window's fills, in both faces.
 #[test]
-fn every_colour_reads_on_what_it_is_drawn_on() {
+fn every_fills_words_read_on_it() {
     use crate::app::Fill;
     use crate::style::Status;
-    for (face_name, face) in [
-        ("day", &crate::tokens::DAY),
-        ("night", &crate::tokens::NIGHT),
-    ] {
+    for (face_name, face) in [("day", &DAY), ("night", &NIGHT)] {
         for (name, fill) in [
             ("Verge's", Fill::lume(face)),
             ("attention's", Fill::status(Status::Attention, face)),
@@ -475,46 +491,10 @@ fn every_colour_reads_on_what_it_is_drawn_on() {
             ("an action's", Fill::ink(face)),
             ("other firmware's", Fill::other(face)),
         ] {
-            let ratio = style::contrast(fill.on, fill.ground);
+            let ratio = contrast(fill.on, fill.ground);
             assert!(
                 ratio >= 4.5,
                 "{face_name}: words on {name} fill are {ratio:.2}:1"
-            );
-        }
-        let pairs = [
-            // Page text on an ink fill: a selected row or choice.
-            ("page on ink", face.page, face.ink, 4.5),
-            // Text on the grounds: the page, the panels, notices and fields.
-            ("ink on page", face.ink, face.page, 7.0),
-            ("ink on surface", face.ink, face.surface, 7.0),
-            ("ink on raised", face.ink, face.raised, 7.0),
-            ("ink on sunken", face.ink, face.sunken, 7.0),
-            ("ink_2 on page", face.ink_2, face.page, 4.5),
-            ("ink_2 on surface", face.ink_2, face.surface, 4.5),
-            ("ink_2 on raised", face.ink_2, face.raised, 4.5),
-            // Status words in the panels and the log.
-            (
-                "attention_ink on surface",
-                face.attention_ink,
-                face.surface,
-                4.5,
-            ),
-            ("fault_ink on surface", face.fault_ink, face.surface, 4.5),
-            // Control outlines and the trace, against the panels and the plot.
-            ("rule on surface", face.rule, face.surface, 3.0),
-            ("rule on raised", face.rule, face.raised, 3.0),
-            (
-                "series_verge on surface",
-                face.series_verge,
-                face.surface,
-                3.0,
-            ),
-        ];
-        for (name, fore, back, least) in pairs {
-            let ratio = style::contrast(fore, back);
-            assert!(
-                ratio >= least,
-                "{face_name}: {name} is {ratio:.2}:1, under {least}:1"
             );
         }
     }
@@ -787,12 +767,8 @@ fn pictures() {
                             "../icons/verge-24.png"
                         ))
                         .unwrap();
-                        let pixels = crate::mark::Icon::from_rgba(
-                            24,
-                            &decoded.rgba,
-                            crate::tokens::DAY.plate,
-                            crate::tokens::DAY.lume,
-                        );
+                        let pixels =
+                            crate::mark::Icon::from_rgba(24, &decoded.rgba, DAY.plate, DAY.lume);
                         for frame in [
                             crate::mark::at(crate::mark::GROW + crate::mark::SWEEP / 2.0),
                             crate::mark::at(crate::mark::BACK + crate::mark::SWEEP / 2.0),
@@ -1952,6 +1928,39 @@ fn drop_file(h: &mut Harness<'_, VergeApp>, path: &std::path::Path) {
         .push(Arc::new(Dropped(path.to_path_buf())));
     h.step();
     h.step();
+}
+
+/// The file dialog's answer is taken as a dropped file is; a cancelled dialog changes nothing.
+#[test]
+fn the_file_dialogs_answer_is_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mine.s19");
+    std::fs::write(
+        &path,
+        firmware_srecord(&SimFirmware::Stock {
+            version: StockVersion::parse("3.172").unwrap(),
+        }),
+    )
+    .unwrap();
+    let mut h = harness(sim_app(SimBus::scenario("bench").unwrap(), vec![]));
+    until(&mut h, "Update to v0.3.0");
+    press(&mut h, "File");
+    for (answer, shown) in [
+        (None, "Pick an ELF or S-record, or drop one on the window."),
+        (Some(path.clone()), "mine.s19 · "),
+    ] {
+        let (choose, chosen) = std::sync::mpsc::channel();
+        let ctx = h.ctx.clone();
+        h.state_mut()
+            .hold_picker(&ctx, move || chosen.recv().unwrap());
+        h.step();
+        h.get_by_label("The file dialog is open.");
+        choose.send(answer).unwrap();
+        until_contains(&mut h, shown);
+        // The answered dialog doesn't linger as an open one.
+        h.run_steps(3);
+        assert!(h.query_by_label("The file dialog is open.").is_none());
+    }
 }
 
 /// On a Pro an image of ours goes on only where its declaration names the Pro. A release says so
@@ -3173,14 +3182,14 @@ fn the_desktop_entry_and_the_bundle_carry_the_app_id() {
 fn the_focused_widget_has_an_ink_ring_outside_it() {
     let mut h = harness(sim_app(SimBus::scenario("bench").unwrap(), vec![]));
     until(&mut h, "Update to v0.3.0");
-    let ink = crate::tokens::NIGHT.ink;
+    let ink = NIGHT.ink;
     let rings = |h: &Harness<'_, VergeApp>, around: egui::Rect| {
         h.output()
             .shapes
             .iter()
             .filter(|clipped| {
                 matches!(&clipped.shape, egui::Shape::Rect(rect)
-                    if rect.stroke.width == crate::tokens::FOCUS_WIDTH
+                    if rect.stroke.width == FOCUS_WIDTH
                         && rect.stroke.color == ink
                         && rect.rect.contains_rect(around)
                         && rect.rect != around)
@@ -3199,17 +3208,6 @@ fn the_focused_widget_has_an_ink_ring_outside_it() {
         h.step();
         assert_eq!(rings(&h, around), 1, "{label} has no ring with focus");
     }
-}
-
-/// The desktop's reduced-motion setting as the window reads it at start. Needs a session bus.
-#[cfg(target_os = "linux")]
-#[test]
-#[ignore = "reads the desktop's portal"]
-fn reads_the_desktops_motion_setting() {
-    let connection = zbus::blocking::Connection::session().expect("a session bus");
-    let setting = crate::portal_reduced_motion(&connection).expect("the portal answers");
-    assert!(setting <= 1, "reduced-motion is 0 or 1, not {setting}");
-    println!("reduced-motion: {setting}");
 }
 
 /// On Linux, an empty list says where the udev rules are, since a unit the user may not open can
@@ -3926,18 +3924,6 @@ fn the_units_column_stays_readable_on_a_wide_window() {
     assert!(release.right() < 300.0 + 24.0 + 960.0 + 1.0, "{release:?}");
 }
 
-/// Held still, the window's own animations finish at once as well as the mark's.
-#[test]
-fn reduced_motion_stops_egui_animating_too() {
-    let ctx = egui::Context::default();
-    crate::mark::set_motion(&ctx, false);
-    for theme in [egui::Theme::Dark, egui::Theme::Light] {
-        assert_eq!(ctx.style_of(theme).animation_time, 0.0);
-    }
-    crate::mark::set_motion(&ctx, true);
-    assert!(ctx.global_style().animation_time > 0.0);
-}
-
 /// Each log line has its time, and Copy takes every line the log keeps.
 #[test]
 fn the_log_has_times_and_copies_whole() {
@@ -4092,14 +4078,14 @@ fn a_chosen_face_is_worn_and_kept() {
     assert_eq!(h.ctx.theme(), egui::Theme::Light);
 
     let mut next = harness(kept_app(&path));
-    style::set_desktop_face(&next.ctx, Some(egui::Theme::Dark));
+    set_desktop_face(&next.ctx, Some(egui::Theme::Dark));
     next.run_steps(2);
     assert_eq!(next.ctx.theme(), egui::Theme::Light);
 
     press(&mut next, "Desktop");
     next.run_steps(2);
     assert_eq!(next.ctx.theme(), egui::Theme::Dark);
-    style::set_desktop_face(&next.ctx, Some(egui::Theme::Light));
+    set_desktop_face(&next.ctx, Some(egui::Theme::Light));
     next.run_steps(2);
     assert_eq!(next.ctx.theme(), egui::Theme::Light);
 }
@@ -4119,15 +4105,6 @@ fn the_strip_fits_the_narrowest_window() {
     h.run_steps(3);
     let about = h.get_by_label("About").rect();
     assert!(about.right() <= width - style::space::M, "{about:?}");
-}
-
-/// Settings the window cannot read give way to the defaults rather than keep it from opening.
-#[test]
-fn unreadable_settings_give_the_defaults() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("verge-gui.json");
-    std::fs::write(&path, r#"{"face": "dusk"}"#).unwrap();
-    assert_eq!(Settings::load(&path), Settings::default());
 }
 
 /// Escape closes About.

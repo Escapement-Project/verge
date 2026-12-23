@@ -2,17 +2,22 @@
 //! floor and stems grow under it; a beam sweeps the plate, and as it reaches each sample the grey
 //! one fades and a new one rises in lume from the floor to its place on the project's step, the
 //! riser's stem in lume (the step's edge); a hold, over whose end the step dims; the next sweep
-//! takes the V again the same way. Every number in it comes from the design tokens
-//! (`tokens::mark`, generated from the site repository's design/tokens.toml and design/marks), as
-//! the landing page's does: this file is only how to draw it.
+//! takes the V again the same way. Every number in it comes from the design tokens, as the landing
+//! page's does: `tokens::mark` in the shared desktop crate, generated from the site repository's
+//! design/tokens.toml and design/marks. This file is only how to draw it.
 //!
 //! It plays once at launch on the strip's mark, and loops while nothing is attached. Neither plays
-//! when the desktop asks for reduced motion (`set_motion`).
+//! when the desktop asks for reduced motion.
 
-use egui::{Color32, CornerRadius, Id, Painter, Rect, Stroke};
+use egui::{Color32, CornerRadius, Painter, Rect, Stroke};
+use escapement_tickwave_desktop::Face;
+use escapement_tickwave_desktop::tokens::mark::{
+    BEAM_OPACITY, EASE, FLOOR_RUN, GRID_X, LINE_OPACITY, RISER,
+};
 
-pub use crate::tokens::mark::{BACK, END, FITTED_24, GROW, Geometry, LOOP, MASTER, MOVE, SWEEP};
-use crate::tokens::mark::{BEAM_OPACITY, EASE, FLOOR_RUN, GRID_X, LINE_OPACITY, RISER};
+pub use escapement_tickwave_desktop::tokens::mark::{
+    BACK, END, FITTED_24, GROW, Geometry, LOOP, MASTER, MOVE, SWEEP,
+};
 
 /// Where a sample stands: on the V, as the mark rests, or on the project's step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,7 +163,7 @@ pub struct Colours {
 impl Colours {
     /// The face's plate, lume and plate-line colours; `edged` adds the hairline.
     #[must_use]
-    pub fn of(face: &crate::tokens::Face, edged: bool) -> Colours {
+    pub fn of(face: &Face, edged: bool) -> Colours {
         Colours {
             plate: face.plate,
             lume: face.lume,
@@ -395,33 +400,6 @@ fn beam(painter: &Painter, rect: Rect, g: &Geometry, frame: &Frame, colours: &Co
     );
 }
 
-fn motion_id() -> Id {
-    Id::unique("verge-mark-motion")
-}
-
-/// Whether the window may move: false when the desktop asks for reduced motion, and in the tests,
-/// whose pictures would otherwise depend on when they were taken. Off, the mark holds still and
-/// egui's own animations, its fades and scrolling, finish at once.
-pub fn set_motion(ctx: &egui::Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(motion_id(), on));
-    let moving = egui::Style::default();
-    ctx.all_styles_mut(|style| {
-        if on {
-            style.animation_time = moving.animation_time;
-            style.scroll_animation = moving.scroll_animation;
-        } else {
-            style.animation_time = 0.0;
-            style.scroll_animation = egui::style::ScrollAnimation::none();
-        }
-    });
-}
-
-#[must_use]
-pub fn motion(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(motion_id()))
-        .unwrap_or(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,7 +487,7 @@ mod tests {
         // sit where the icon's do. The icon's renderer fills a circle's edge pixels a little less
         // than 8 x 8 sampling does, by up to 24 levels at 48 px; a sample in the wrong place is
         // off by the whole plate-to-lume step, 217.
-        let face = &crate::tokens::DAY;
+        let face = &escapement_tickwave_desktop::DAY;
         let step = f32::from(face.lume.g() - face.plate.g());
         let cases: [(&[u8], &Geometry, f32); 2] = [
             (include_bytes!("../icons/verge-24.png"), &FITTED_24, 8.0),

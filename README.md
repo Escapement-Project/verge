@@ -58,8 +58,8 @@ mculink-verge's README under "Releases".
 
 ## Licence
 
-Apache-2.0, in `LICENSE`. The fonts in `gui/fonts/` are under the SIL Open Font License, with
-their licence texts beside them. The GUI's About window shows the texts too.
+Apache-2.0, in `LICENSE`. The GUI's fonts are under the SIL Open Font License, and its About window
+shows their licence texts.
 
 Verge's icon in `gui/icons/` is one of the Escapement Project's marks, under CC BY 4.0 in
 `gui/icons/CC-BY-4.0.txt`. Credit the Escapement Project. Use the marks to refer to the project or
