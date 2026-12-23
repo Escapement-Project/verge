@@ -14,7 +14,7 @@ use escapement_tickwave_egui::view::{
     Answer, ChannelStatistics, MarkerCursor, Recording, Statistics,
 };
 use escapement_tickwave_egui::{
-    Extras, Graph, Palette, Shown, Strip, ViewState, Viewer, Window, Y,
+    Extras, Graph, Notes, Palette, Shown, Strip, ViewState, Viewer, Window, Y,
 };
 use escapement_verge_probe::detect::{Jumpered, State};
 use escapement_verge_probe::tickwave::{self as recordings, Snapshots};
@@ -139,11 +139,9 @@ const AHEAD: Duration = Duration::from_millis(50);
 const MARKER_PAGE: usize = 50;
 /// The strip's height under the graph.
 const STRIP: f32 = 64.0;
-/// The least height the trace keeps: the strip under the graph goes first.
-const TRACE: f32 = 120.0;
-/// What tickwave's graph draws under its trace: each DIO lane, then the time axis and the key.
-const LANE: f32 = 24.0;
-const UNDER_TRACE: f32 = 48.0;
+/// What the trace keeps over the least height the graph can draw it at: the strip under the graph
+/// goes first.
+const TRACE_ROOM: f32 = 80.0;
 
 /// A question the panel asks itself, before it acts. The worker asks the others: driving pins, and
 /// turning the supply off under a capture.
@@ -1108,15 +1106,12 @@ impl Bench {
                             .wrap(),
                     );
                     if response.clicked() {
-                        picked = Some(marker.cursor);
+                        picked = Some((marker.cursor, a.id.clone()));
                     }
                 }
             });
-        if let Some(cursor) = picked {
-            self.marker_selected = Some(cursor);
-            let width = self.window_width().max(1);
-            let start = cursor.tick - width / 2;
-            self.state.window = Window::At(start..start + width);
+        if let Some((cursor, id)) = picked {
+            self.pick_marker(cursor, id, self.window_width());
         }
         let next = page.next;
         ui.horizontal(|ui| {
@@ -1143,6 +1138,15 @@ impl Bench {
         {
             self.state.selection = Some(start.tick..end.cursor.tick);
         }
+    }
+
+    /// Selects a marker and centres the view on it, `width` wide.
+    fn pick_marker(&mut self, cursor: MarkerCursor, id: String, width: i64) {
+        self.marker_selected = Some(cursor);
+        self.state.note = Some(id);
+        let width = width.max(1);
+        let start = cursor.tick - width / 2;
+        self.state.window = Window::At(start..start + width);
     }
 
     /// Marker-loss reports: counted by the worker while the recording is written, from the
@@ -1800,15 +1804,15 @@ impl Bench {
         extras.marker_list = Some((self.marker_after, MARKER_PAGE));
         extras.successor_of = self.marker_selected;
         let top = ui.cursor().top();
-        // The overview strip goes before the trace drops under its least height.
-        let least = TRACE + lanes.len() as f32 * LANE + UNDER_TRACE;
-        let room = ui.available_height() - self.footer;
-        let strip = if trace.is_some() && room - STRIP - space::S >= least {
-            STRIP + space::S
+        let width = self.window_width();
+        let fitted = matches!(self.state.y, Y::Fit);
+        // `Notes::Annotated` keeps what it finds in a graph's first frame, before a live
+        // recording's first marker.
+        let notes = if viewer.recording(|r| r.has_markers()) {
+            Notes::Always
         } else {
-            0.0
+            Notes::Never
         };
-        let height = (room - strip).max(160.0);
         let graph = match trace {
             Some(trace) => Graph::new(&viewer, &mut self.state, &palette, trace)
                 .flag(flag)
@@ -1818,11 +1822,27 @@ impl Bench {
         }
         .lanes(&lanes)
         .extras(extras)
+        .notes(notes)
+        .value_gestures(!fitted)
         .now(now)
-        .motion(crate::mark::motion(ui.ctx()))
-        .height(height);
-        let response = ui.add(graph);
+        .motion(crate::mark::motion(ui.ctx()));
+        let least = graph.least_height(ui.ctx());
+        let room = ui.available_height() - self.footer;
+        // The overview strip goes before the trace drops under its room.
+        let strip = if trace.is_some() && room - STRIP - space::S >= least + TRACE_ROOM {
+            STRIP + space::S
+        } else {
+            0.0
+        };
+        let height = (room - strip).max(least).max(160.0);
+        let response = ui.add(graph.height(height));
         self.shown = Graph::shown(&response);
+        // The graph zooms in on a marker clicked in its lane. Here it centres, as in the list.
+        if let Some(clicked) = self.shown.as_ref().and_then(|s| s.clicked_note.clone())
+            && let Some(cursor) = clicked.cursor
+        {
+            self.pick_marker(cursor, clicked.id, width);
+        }
         if strip > 0.0 {
             ui.add_space(space::S);
             ui.add(
@@ -2129,6 +2149,7 @@ fn palette(face: &style::Face, ui: &Ui) -> Palette {
     p.trace = Some(face.series_verge);
     p.surface = face.surface;
     p.hair = face.hair;
+    p.rule = face.rule;
     p.ink = face.ink;
     p.ink_2 = face.ink_2;
     p.attention_fill = face.attention_fill;
@@ -2466,6 +2487,42 @@ mod tests {
     fn seconds(h: &Harness<'_, Bench>, s: f64) -> i64 {
         h.state().channels.as_ref().unwrap().ticks(s)
     }
+    /// Where the last frame drew `words`, if it did.
+    fn drawn(h: &Harness<'_, Bench>, words: &str) -> Option<egui::Rect> {
+        fn find(shape: &egui::Shape, words: &str) -> Option<egui::Rect> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == words => {
+                    Some(egui::Rect::from_min_size(t.pos, t.galley.size()))
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, words)),
+                _ => None,
+            }
+        }
+        h.output().shapes.iter().find_map(|c| find(&c.shape, words))
+    }
+    /// Turns the wheel up over `at`, and lets the graph take it.
+    fn wheel(h: &mut Harness<'_, Bench>, at: egui::Pos2) {
+        h.event(egui::Event::PointerMoved(at));
+        h.step();
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, 60.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(30);
+    }
+    /// Three markers, at 2, 4 and 6 s.
+    fn three_markers() -> Vec<Marker> {
+        (0..3)
+            .map(|n| Marker {
+                time_ns: 2_000_000_000 * (u64::from(n) + 1),
+                number: 40 + n,
+                label: format!("step {n}").into_bytes(),
+            })
+            .collect()
+    }
 
     #[test]
     fn a_capture_opens_on_its_last_ten_seconds_with_their_readings() {
@@ -2547,6 +2604,36 @@ mod tests {
         assert_eq!(h.state().state.y, Y::Fit);
     }
 
+    /// With Fit Y on, the wheel over the current's scale changes nothing: it would turn Fit Y off
+    /// unasked. Off, it zooms the scale, and over the trace it zooms time either way.
+    #[test]
+    fn the_scale_takes_the_wheel_only_with_fit_y_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
+        assert!(h.state().shown.as_ref().unwrap().scales.is_empty());
+        click(&mut h, "Fit Y");
+        h.step();
+        let scale = h.state().shown.as_ref().unwrap().scales[0];
+        click(&mut h, "Fit Y");
+        h.step();
+        let window = h.state().window_width();
+        wheel(&mut h, scale.center());
+        assert_eq!(h.state().state.y, Y::Fit);
+        assert_eq!(h.state().window_width(), window);
+        click(&mut h, "Fit Y");
+        h.step();
+        let fixed = h.state().state.y;
+        wheel(&mut h, scale.center());
+        let zoomed = h.state().state.y;
+        assert!(
+            matches!(zoomed, Y::Fixed { .. }) && zoomed != fixed,
+            "{zoomed:?}"
+        );
+        assert_eq!(h.state().window_width(), window);
+        wheel(&mut h, scale.center() + vec2(300.0, 0.0));
+        assert!(h.state().window_width() < window);
+    }
+
     #[test]
     fn a_span_preset_follows_at_its_width_or_keeps_a_moved_windows_end() {
         let dir = tempfile::tempdir().unwrap();
@@ -2585,13 +2672,7 @@ mod tests {
     #[test]
     fn the_markers_list_centres_one_and_selects_to_the_next() {
         let dir = tempfile::tempdir().unwrap();
-        let markers: Vec<Marker> = (0..3)
-            .map(|n| Marker {
-                time_ns: 2_000_000_000 * (u64::from(n) + 1),
-                number: 40 + n,
-                label: format!("step {n}").into_bytes(),
-            })
-            .collect();
+        let markers = three_markers();
         let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &markers));
         h.step();
         assert!(h.query_by_label("3 received").is_some());
@@ -2611,6 +2692,93 @@ mod tests {
         });
         click(&mut h, "Select to next marker");
         assert_eq!(h.state().state.selection, Some(at..seconds(&h, 4.0)));
+    }
+
+    /// A marker picked in the graph's lane or in the list is the same pick: both centre it, keep
+    /// the window's width, and select it in the other.
+    #[test]
+    fn a_marker_picked_in_the_lane_or_the_list_is_one_pick() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(
+            dir.path(),
+            &messages(1000, 20_000, pulses, false, &three_markers()),
+        );
+        click(&mut h, "2 s · 40 · step 0");
+        settle(&mut h);
+        let first = h
+            .state()
+            .state
+            .note
+            .clone()
+            .expect("the list's pick in the lane");
+        let width = h.state().window_width();
+        let label = drawn(&h, "41 step 1").expect("the lane draws the next marker");
+        h.event(egui::Event::PointerMoved(label.center()));
+        h.step();
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: label.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.step();
+        }
+        let at = seconds(&h, 4.0);
+        assert_eq!(h.state().marker_selected.map(|m| m.tick), Some(at));
+        assert!(h.state().state.note.as_ref().is_some_and(|n| *n != first));
+        assert_eq!(
+            h.state().state.window,
+            Window::At(at - width / 2..at - width / 2 + width)
+        );
+    }
+
+    /// The lane over the graph comes with a live recording's first marker, and takes no room
+    /// before it.
+    #[test]
+    fn a_live_recordings_first_marker_brings_the_lane() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("captures").join("live.tickwave");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let all = messages(1000, 7_000, pulses, false, &three_markers());
+        let first = all
+            .iter()
+            .position(|m| matches!(m, Message::Markers(_)))
+            .unwrap();
+        let mut writer = FileWriter::create(&path, Context::default()).unwrap();
+        writer.ingest(&all[0]).unwrap();
+        let mut bench = Bench::new(dir.path());
+        bench.connection = Some("unit".into());
+        bench.receive(Status {
+            instance: "unit".into(),
+            connected: true,
+            recording: true,
+            path: Some(path),
+            snapshots: Some(writer.snapshots()),
+            ..Status::default()
+        });
+        let mut h = harness(bench);
+        h.step();
+        for message in &all[1..first] {
+            writer.ingest(message).unwrap();
+            h.step();
+        }
+        let extent = |b: &Bench| b.answer_now().and_then(|a| a.extent.clone());
+        until(&mut h, "the pairs", |b| extent(b).is_some());
+        assert_eq!(drawn(&h, "42 step 2"), None);
+        // The top mark of the current's scale, which moves with its row.
+        let top = |h: &Harness<'_, Bench>| drawn(h, "16\u{a0}mA").expect("the mark").top();
+        let before = top(&h);
+        writer.ingest(&all[first]).unwrap();
+        for _ in 0..2000 {
+            h.step();
+            if drawn(&h, "42 step 2").is_some() {
+                assert!(top(&h) > before, "the row made room for the lane");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("the lane never drew the marker");
     }
 
     #[test]

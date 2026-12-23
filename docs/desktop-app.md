@@ -121,10 +121,20 @@ samples: 1s, 10s and 60s set how much of them it shows. A finished recording sho
 whole. The Live button at the right end of the time axis stops following, and starts it again.
 Dragging along time, or selecting, also stops following; zooming keeps it.
 
-Drag or scroll the graph to move along time, and ctrl-scroll or pinch to zoom. The window's marker
-in the overview below the graph drags too; on a short window the overview gives the graph its
-room. The vertical axis fits what is visible until you move it: drag or scroll up or down, or drag
-along the axis to zoom it. Fit Y, or a double click, fits it again.
+Scroll or pinch the graph to zoom about the pointer. Drag it, or hold Shift and scroll, to move
+along time. The window's marker in the overview below the graph drags too; on a short window the
+overview gives the graph its room.
+
+With Fit Y on, the vertical axis fits what is visible. Turn it off to set the axis yourself: scroll
+over the axis to zoom it, and drag it to move it. Once the axis is zoomed in, dragging the trace
+moves both ways. A double click on the axis, or Fit Y, fits it again.
+
+Where the graph has a trace and DIO lanes, each row has a handle on its lower edge, beside its
+name. Drag it to set the row's height: the graph keeps its own. A double click gives the row its
+usual height again.
+
+With the keyboard on the graph, ← and → move along time, ↑ and ↓ zoom, and Home shows the whole
+recording.
 
 Zoomed out, each column of the graph spans the lowest to the highest reading in its time, so a pulse
 shorter than a column keeps its height. Zoomed in, the graph marks each sample. Once it shows single
@@ -140,7 +150,8 @@ too, and with any recording open, one of the DIO pins alone included.
 
 ### Measuring
 
-With Select on, dragging across the graph selects an interval. The panel on the left sets its ends
+Drag along the time axis, or hold Shift and drag across the graph, to select an interval. With
+Select on, any drag across the graph selects. The panel on the left sets the interval's ends
 exactly, and zooms to it. Select to next marker selects from a marker to the one after it.
 
 The panel measures the visible window and the selection: duration, samples, minimum, mean and peak
@@ -157,8 +168,10 @@ a lane keeps short pulses visible. Edges the probe lost leave breaks, and a coun
 
 ### Markers
 
-Markers show as labelled lines on the graph, and in a list that pages. Picking one centres the view
-on it. The panel reports markers the probe lost, above the marker that follows the loss.
+Markers show with their labels in a lane above the graph's rows, and in a list that pages. The lane
+appears with a recording's first marker. Picking a marker in either centres the view on it, and
+draws a line across the rows at its time. The panel reports markers the probe lost, above the
+marker that follows the loss.
 
 ### Keeping, opening and exporting
 
