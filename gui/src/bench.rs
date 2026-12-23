@@ -10,6 +10,8 @@ use crate::bench_worker::{Command, DioChange, Refusal, Status, group_name};
 use crate::style::{self, Role, space, text};
 use crate::worker::{Backend, Request};
 use egui::{CornerRadius, Frame, Margin, ScrollArea, Stroke, Ui, vec2};
+use escapement_tickwave_desktop::rfd::AsyncFileDialog;
+use escapement_tickwave_desktop::{Pending, motion, picker};
 use escapement_tickwave_egui::view::{
     Answer, ChannelStatistics, MarkerCursor, Recording, Statistics,
 };
@@ -25,8 +27,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
-    mpsc::{self, Receiver},
+    atomic::AtomicBool,
+    mpsc::{self, Receiver, TryRecvError},
 };
 use std::time::{Duration, Instant, SystemTime};
 
@@ -45,17 +47,27 @@ impl Quantity {
         }
     }
 }
+/// What to do with the file a dialog gives.
 enum FileAction {
     Open,
-    Save,
-    Export(bool),
-    Discard,
+    /// Copy the recording at this path to it.
+    Save(PathBuf),
+    /// Export the recording at `from` to it, over `interval` or whole, as CSV or else as sigrok.
+    Export {
+        from: PathBuf,
+        csv: bool,
+        interval: Option<Range<i64>>,
+    },
+}
+/// What the panel does with files, one thing at a time.
+enum Io {
+    /// A file dialog is open.
+    Dialog(FileAction, Pending<Option<PathBuf>>),
+    /// The file thread is at work.
+    Thread(Receiver<Result<FileResult, String>>),
 }
 enum FileResult {
-    Open(PathBuf),
     Done(String),
-    /// The user closed the file dialog without choosing.
-    Cancelled,
     Recovery(Vec<PathBuf>),
     Discarded(PathBuf),
     /// The recording was compacted in place; its view reads the copy.
@@ -175,9 +187,7 @@ pub struct Bench {
     marker_selected: Option<MarkerCursor>,
     /// The window and value range the graph drew last frame.
     shown: Option<Shown>,
-    io: Option<Receiver<Result<FileResult, String>>>,
-    /// Whether a file dialog the file thread opened is open.
-    dialog: Arc<AtomicBool>,
+    io: Option<Io>,
     failed: bool,
     notice: Option<String>,
     asking: Option<Question>,
@@ -234,8 +244,7 @@ impl Bench {
             marker_after: None,
             marker_selected: None,
             shown: None,
-            io: Some(rx),
-            dialog: Arc::new(AtomicBool::new(false)),
+            io: Some(Io::Thread(rx)),
             failed: false,
             notice: None,
             asking: None,
@@ -269,7 +278,7 @@ impl Bench {
     }
     /// Whether a file dialog is open, which a pending close waits for.
     pub fn dialog_open(&self) -> bool {
-        self.dialog.load(Ordering::Relaxed)
+        matches!(self.io, Some(Io::Dialog(..)))
     }
     /// Whether a finished recording waits to be compacted, which a pending close waits for.
     pub fn compacting(&self) -> bool {
@@ -311,14 +320,23 @@ impl Bench {
             self.ended(path);
         }
     }
-    /// Holds the file thread for good, as if a file dialog were open on it, or a recording
-    /// waited for it to be compacted.
+    /// Holds the panel's files for good, with a file dialog open or the file thread at work, and
+    /// a recording waiting to be compacted.
     #[cfg(test)]
     pub(crate) fn hold(&mut self, dialog: bool, compaction: Option<PathBuf>) {
-        let (send, receive) = mpsc::channel();
-        std::mem::forget(send);
-        self.io = Some(receive);
-        self.dialog.store(dialog, Ordering::Relaxed);
+        self.io = Some(if dialog {
+            let never = || -> Option<PathBuf> {
+                loop {
+                    std::thread::park();
+                }
+            };
+            let answer = Pending::spawn(&egui::Context::default(), "held dialog", never).unwrap();
+            Io::Dialog(FileAction::Open, answer)
+        } else {
+            let (send, receive) = mpsc::channel();
+            std::mem::forget(send);
+            Io::Thread(receive)
+        });
         if let Some(path) = compaction {
             self.compact(path, None);
         }
@@ -504,16 +522,20 @@ impl Bench {
         }
         let Compaction { path, viewer } = self.compactions.remove(0);
         self.compacting = Some(path.clone());
+        self.work(move || {
+            compact_beside(&path, viewer.as_deref())?;
+            Ok(match viewer {
+                Some(_) => FileResult::Compacted,
+                None => FileResult::Repaired(path),
+            })
+        });
+    }
+    /// Runs `job` on the file thread.
+    fn work(&mut self, job: impl FnOnce() -> anyhow::Result<FileResult> + Send + 'static) {
         let (send, receive) = mpsc::channel();
-        self.io = Some(receive);
+        self.io = Some(Io::Thread(receive));
         std::thread::spawn(move || {
-            let result = compact_beside(&path, viewer.as_deref())
-                .map(|()| match viewer {
-                    Some(_) => FileResult::Compacted,
-                    None => FileResult::Repaired(path),
-                })
-                .map_err(|error| format!("{error:#}"));
-            let _ = send.send(result);
+            let _ = send.send(job().map_err(|error| format!("{error:#}")));
         });
     }
     pub fn disconnect(&mut self, backend: &mut dyn Backend) {
@@ -561,43 +583,71 @@ impl Bench {
         self.asking = None;
     }
     pub fn tick(&mut self) {
-        let received = self.io.as_ref().and_then(|rx| match rx.try_recv() {
-            Ok(result) => Some(result),
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Some(Err("File worker stopped before finishing.".into()))
-            }
-        });
-        if let Some(result) = received {
-            self.io = None;
-            self.compacting = None;
-            match result {
-                Ok(FileResult::Open(path)) => self.open(path),
-                Ok(FileResult::Repaired(path)) => {
-                    if self.path.as_ref() == Some(&path) {
-                        self.notice = None;
-                        self.open(path);
-                    }
+        match self.io.take() {
+            None => {}
+            Some(Io::Dialog(action, answer)) => match answer.poll() {
+                None => self.io = Some(Io::Dialog(action, answer)),
+                Some(Ok(Some(chosen))) => self.chosen(action, chosen),
+                Some(Ok(None)) => {}
+                Some(Err(stopped)) => self.file_failed(format!("Asking for a file: {stopped}.")),
+            },
+            Some(Io::Thread(results)) => match results.try_recv() {
+                Err(TryRecvError::Empty) => self.io = Some(Io::Thread(results)),
+                Ok(result) => self.finished(result),
+                Err(TryRecvError::Disconnected) => {
+                    self.finished(Err("File worker stopped before finishing.".into()));
                 }
-                Ok(FileResult::Done(message)) => {
-                    self.notice = Some(message);
-                }
-                Ok(FileResult::Cancelled | FileResult::Compacted) => {}
-                Ok(FileResult::Recovery(paths)) => self.recovered = paths,
-                Ok(FileResult::Discarded(path)) => {
-                    self.recovered.retain(|p| p != &path);
-                    if self.path.as_ref() == Some(&path) {
-                        self.close();
-                    }
-                    self.notice = Some("Recording discarded.".into());
-                }
-                Err(error) => {
-                    tracing::error!("file operation: {error}");
-                    self.notice = Some(error);
-                    self.failed = true;
-                }
-            }
+            },
         }
+    }
+    /// Does `action` with the file the user chose for it.
+    fn chosen(&mut self, action: FileAction, file: PathBuf) {
+        let saved = |file: &Path| FileResult::Done(format!("Saved {}", file.display()));
+        match action {
+            FileAction::Open => self.open(file),
+            FileAction::Save(from) => self.work(move || {
+                std::fs::copy(&from, &file)?;
+                Ok(saved(&file))
+            }),
+            FileAction::Export {
+                from,
+                csv,
+                interval,
+            } => self.work(move || {
+                export(&from, &file, csv, interval)?;
+                Ok(saved(&file))
+            }),
+        }
+    }
+    /// Takes in what the file thread did.
+    fn finished(&mut self, result: Result<FileResult, String>) {
+        self.compacting = None;
+        match result {
+            Ok(FileResult::Repaired(path)) => {
+                if self.path.as_ref() == Some(&path) {
+                    self.notice = None;
+                    self.open(path);
+                }
+            }
+            Ok(FileResult::Done(message)) => {
+                self.notice = Some(message);
+            }
+            Ok(FileResult::Compacted) => {}
+            Ok(FileResult::Recovery(paths)) => self.recovered = paths,
+            Ok(FileResult::Discarded(path)) => {
+                self.recovered.retain(|p| p != &path);
+                if self.path.as_ref() == Some(&path) {
+                    self.close();
+                }
+                self.notice = Some("Recording discarded.".into());
+            }
+            Err(error) => self.file_failed(error),
+        }
+    }
+    fn file_failed(&mut self, error: String) {
+        tracing::error!("file operation: {error}");
+        self.notice = Some(error);
+        self.failed = true;
     }
     /// Takes in what came since the last frame: file results, a recording to open, and the
     /// recording under way's latest snapshot.
@@ -1586,7 +1636,7 @@ impl Bench {
             match answers(ui, "Delete", Fill::ink(face), true) {
                 Some(true) => {
                     self.asking = None;
-                    self.file(FileAction::Discard);
+                    self.discard(path);
                 }
                 Some(false) => self.asking = None,
                 None => {}
@@ -1599,10 +1649,12 @@ impl Bench {
         let exportable = open && !self.recording() && pairs;
         ui.horizontal_wrapped(|ui| {
             if outline(ui, "Open…", idle).clicked() {
-                self.file(FileAction::Open);
+                self.ask_file(ui.ctx(), FileAction::Open);
             }
-            if outline(ui, "Save as…", idle && open && !self.recording()).clicked() {
-                self.file(FileAction::Save);
+            if outline(ui, "Save as…", idle && open && !self.recording()).clicked()
+                && let Some(from) = self.path.clone()
+            {
+                self.ask_file(ui.ctx(), FileAction::Save(from));
             }
             ui.add_space(space::S);
             // The label and its buttons wrap as one.
@@ -1626,8 +1678,18 @@ impl Bench {
                 };
                 for (words, csv) in [("CSV…", true), ("sigrok…", false)] {
                     let response = outline(ui, words, idle && exportable);
-                    if response.clicked() {
-                        self.file(FileAction::Export(csv));
+                    if response.clicked()
+                        && let Some(from) = self.path.clone()
+                    {
+                        let interval = self.state.selection.clone();
+                        self.ask_file(
+                            ui.ctx(),
+                            FileAction::Export {
+                                from,
+                                csv,
+                                interval,
+                            },
+                        );
                     }
                     if idle {
                         response.on_disabled_hover_text(why);
@@ -1793,7 +1855,7 @@ impl Bench {
             self.files(ui);
             return;
         };
-        let palette = palette(face, ui);
+        let palette = palette(face);
         let trace = channels.trace(self.quantity);
         let lanes = channels.lanes.clone();
         let flag = channels.under;
@@ -1825,7 +1887,7 @@ impl Bench {
         .notes(notes)
         .value_gestures(!fitted)
         .now(now)
-        .motion(crate::mark::motion(ui.ctx()));
+        .motion(motion(ui.ctx()));
         let least = graph.least_height(ui.ctx());
         let room = ui.available_height() - self.footer;
         // The overview strip goes before the trace drops under its room.
@@ -1902,63 +1964,41 @@ impl Bench {
         (lost, dio)
     }
 
-    fn file(&mut self, action: FileAction) {
+    /// Deletes the recording at `path` from disk. The panel has asked.
+    fn discard(&mut self, path: PathBuf) {
         if self.io.is_some() {
             return;
         }
-        let path = self.path.clone();
-        let interval = self.state.selection.clone();
-        let (send, receive) = mpsc::channel();
-        self.io = Some(receive);
-        let dialog = Arc::clone(&self.dialog);
-        // Set while the dialog is open, which a pending close waits for.
-        let asking = move |show: &dyn Fn() -> Option<PathBuf>| {
-            dialog.store(true, Ordering::Relaxed);
-            let chosen = show();
-            dialog.store(false, Ordering::Relaxed);
-            chosen
-        };
-        std::thread::spawn(move || {
-            let result = (|| -> anyhow::Result<FileResult> {
-                if matches!(action, FileAction::Open) {
-                    let selected = asking(&|| {
-                        rfd::FileDialog::new()
-                            .add_filter("tickwave recording", &["tickwave"])
-                            .pick_file()
-                    });
-                    return Ok(selected.map_or(FileResult::Cancelled, FileResult::Open));
-                }
-                let path = path.ok_or_else(|| anyhow::anyhow!("no recording is open"))?;
-                // The panel has asked.
-                if matches!(action, FileAction::Discard) {
-                    std::fs::remove_file(&path)?;
-                    return Ok(FileResult::Discarded(path));
-                }
-                let (extension, title) = match action {
-                    FileAction::Export(true) => ("csv", "Export CSV"),
-                    FileAction::Export(false) => ("sr", "Export sigrok"),
-                    _ => ("tickwave", "Save recording"),
-                };
-                let Some(destination) = asking(&|| {
-                    rfd::FileDialog::new()
-                        .set_title(title)
-                        .add_filter(title, &[extension])
-                        .save_file()
-                }) else {
-                    return Ok(FileResult::Cancelled);
-                };
-                match action {
-                    FileAction::Save => {
-                        std::fs::copy(&path, &destination)?;
-                    }
-                    FileAction::Export(csv) => export(&path, &destination, csv, interval)?,
-                    _ => {}
-                }
-                Ok(FileResult::Done(format!("Saved {}", destination.display())))
-            })()
-            .map_err(|error| format!("{error:#}"));
-            let _ = send.send(result);
+        self.work(move || {
+            std::fs::remove_file(&path)?;
+            Ok(FileResult::Discarded(path))
         });
+    }
+
+    /// Asks for the file `action` needs, which [`tick`](Self::tick) then does.
+    fn ask_file(&mut self, ctx: &egui::Context, action: FileAction) {
+        if self.io.is_some() {
+            return;
+        }
+        let save = |title: &str, extension: &str| {
+            let dialog = AsyncFileDialog::new()
+                .set_title(title)
+                .add_filter(title, &[extension]);
+            picker::save_file(ctx, dialog)
+        };
+        let asked = match &action {
+            FileAction::Open => picker::pick_file(
+                ctx,
+                AsyncFileDialog::new().add_filter("tickwave recording", &["tickwave"]),
+            ),
+            FileAction::Save(_) => save("Save recording", "tickwave"),
+            FileAction::Export { csv: true, .. } => save("Export CSV", "csv"),
+            FileAction::Export { csv: false, .. } => save("Export sigrok", "sr"),
+        };
+        match asked {
+            Ok(answer) => self.io = Some(Io::Dialog(action, answer)),
+            Err(error) => self.file_failed(format!("Asking for a file: {error}")),
+        }
     }
 }
 
@@ -2142,21 +2182,11 @@ pub(crate) fn export(
     Ok(())
 }
 
-/// tickwave's palette in the window's face: Verge's trace colour, the face's rules and inks, and
-/// the figures in the window's figures face.
-fn palette(face: &style::Face, ui: &Ui) -> Palette {
-    let mut p = Palette::from_visuals(ui.visuals());
+/// tickwave's palette in the window's face, the trace in Verge's colour whichever one the recording
+/// stores.
+fn palette(face: &style::Face) -> Palette {
+    let mut p = Palette::from(face);
     p.trace = Some(face.series_verge);
-    p.surface = face.surface;
-    p.hair = face.hair;
-    p.rule = face.rule;
-    p.ink = face.ink;
-    p.ink_2 = face.ink_2;
-    p.attention_fill = face.attention_fill;
-    p.attention_ink = face.attention_ink;
-    p.wash = face.wash();
-    p.figures = Role::Figures.font();
-    p.labels = Role::Code.font();
     p
 }
 
@@ -3063,7 +3093,7 @@ mod tests {
         assert!(writer.close().unwrap());
         // Hold the file thread, so the view must read the finished file before any compaction.
         let (hold, held) = mpsc::channel();
-        h.state_mut().0.io = Some(held);
+        h.state_mut().0.io = Some(Io::Thread(held));
         h.state_mut()
             .0
             .receive(recording_status(&instance, &path, None));
@@ -3088,7 +3118,7 @@ mod tests {
                 .and_then(|a| a.extent.clone())
                 .is_some_and(|e| e.end >= 20_000)
         });
-        hold.send(Ok(FileResult::Cancelled)).unwrap();
+        hold.send(Ok(FileResult::Compacted)).unwrap();
         until(&mut h, "the compaction", |b| !b.busy());
         settle(&mut h);
         assert_compacted(&path);
@@ -3245,7 +3275,7 @@ mod tests {
         }
         assert!(writer.close().unwrap());
         let (hold, held) = mpsc::channel();
-        h.state_mut().0.io = Some(held);
+        h.state_mut().0.io = Some(Io::Thread(held));
         h.state_mut()
             .0
             .receive(recording_status(&instance, &path, None));
@@ -3259,7 +3289,7 @@ mod tests {
             h.state().0.viewer.is_none(),
             "opened under its queued compaction"
         );
-        hold.send(Ok(FileResult::Cancelled)).unwrap();
+        hold.send(Ok(FileResult::Compacted)).unwrap();
         until(&mut h, "the copy, then the view", |b| {
             !b.busy() && b.viewer.is_some()
         });
@@ -3277,7 +3307,7 @@ mod tests {
         let mut h = harness(Bench::new(dir.path()));
         h.step();
         let (done, running) = mpsc::channel();
-        h.state_mut().io = Some(running);
+        h.state_mut().io = Some(Io::Thread(running));
         h.state_mut().compacting = Some(path.clone());
         h.state_mut().open(path.clone());
         for _ in 0..5 {
@@ -3356,17 +3386,102 @@ mod tests {
         assert_compacted(&path);
     }
 
+    /// Ticks until `bench` has nothing under way with files.
+    fn until_idle(bench: &mut Bench) {
+        for _ in 0..2000 {
+            bench.tick();
+            if bench.io.is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("the panel's files are still busy");
+    }
+
+    /// Answers a dialog open for `action` as `answer` does, and ticks until what it asked for is
+    /// done.
+    fn answer(
+        bench: &mut Bench,
+        action: FileAction,
+        answer: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) {
+        until_idle(bench);
+        let answer = Pending::spawn(&egui::Context::default(), "dialog", answer).unwrap();
+        bench.io = Some(Io::Dialog(action, answer));
+        assert!(bench.dialog_open() && bench.busy());
+        until_idle(bench);
+        assert!(!bench.dialog_open());
+    }
+
     #[test]
     fn a_cancelled_dialog_keeps_the_notice() {
         let dir = tempfile::tempdir().unwrap();
         let mut bench = Bench::new(dir.path());
-        bench.tick();
         bench.notice = Some("disk full".into());
-        let (send, receive) = mpsc::channel();
-        bench.io = Some(receive);
-        send.send(Ok(FileResult::Cancelled)).unwrap();
-        bench.tick();
+        answer(&mut bench, FileAction::Open, || None);
         assert_eq!(bench.notice.as_deref(), Some("disk full"));
+        assert!(!bench.take_failure());
+    }
+
+    /// A dialog that ends without an answer is a failed file operation, which keeps a pending close
+    /// from going ahead.
+    #[test]
+    fn a_dialog_that_stops_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bench = Bench::new(dir.path());
+        answer(&mut bench, FileAction::Open, || panic!("on purpose"));
+        assert!(bench.notice.is_some());
+        assert!(bench.take_failure());
+    }
+
+    /// The file a dialog gives goes to what the dialog was opened for: the recording and the
+    /// interval it was opened on.
+    #[test]
+    fn a_dialogs_file_is_opened_saved_to_or_exported_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let from = at("from.tickwave");
+        write(&from, &messages(1000, 3_000, pulses, false, &[]));
+        let interval = Some(100..200);
+        let exported = |csv| FileAction::Export {
+            from: from.clone(),
+            csv,
+            interval: interval.clone(),
+        };
+        let mut bench = Bench::new(dir.path());
+        for (action, name) in [
+            (FileAction::Save(from.clone()), "copy.tickwave"),
+            (exported(true), "samples.csv"),
+            (exported(false), "samples.sr"),
+        ] {
+            let to = at(name);
+            let chosen = to.clone();
+            answer(&mut bench, action, move || Some(chosen));
+            assert_eq!(bench.notice, Some(format!("Saved {}", to.display())));
+        }
+        let read = |name: &str| std::fs::read(at(name)).unwrap();
+        assert_eq!(read("copy.tickwave"), read("from.tickwave"));
+        export(&from, &at("selection.csv"), true, interval.clone()).unwrap();
+        export(&from, &at("whole.csv"), true, None).unwrap();
+        assert_eq!(read("samples.csv"), read("selection.csv"));
+        assert_ne!(read("samples.csv"), read("whole.csv"));
+        assert!(read("samples.sr").starts_with(b"PK"), "a sigrok session");
+
+        let chosen = from.clone();
+        answer(&mut bench, FileAction::Open, move || Some(chosen));
+        assert_eq!(bench.to_open.as_ref(), Some(&from));
+    }
+
+    /// A recording waiting to be compacted waits for the dialog too: the file it gives needs the
+    /// file thread.
+    #[test]
+    fn a_compaction_waits_for_the_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bench = Bench::new(dir.path());
+        bench.hold(true, Some(dir.path().join("x.tickwave")));
+        bench.start_compaction();
+        assert!(bench.dialog_open());
+        assert_eq!(bench.compactions.len(), 1);
     }
 
     #[test]
@@ -3374,7 +3489,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut bench = Bench::new(dir.path());
         let (send, receive) = mpsc::channel();
-        bench.io = Some(receive);
+        bench.io = Some(Io::Thread(receive));
         assert!(bench.busy());
         send.send(Err("disk full".into())).unwrap();
         bench.tick();
@@ -3382,7 +3497,7 @@ mod tests {
         assert!(bench.take_failure());
         assert_eq!(bench.notice.as_deref(), Some("disk full"));
         let (send, receive) = mpsc::channel();
-        bench.io = Some(receive);
+        bench.io = Some(Io::Thread(receive));
         drop(send);
         bench.tick();
         assert!(!bench.busy());

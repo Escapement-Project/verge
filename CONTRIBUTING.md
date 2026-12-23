@@ -15,23 +15,30 @@ A separate thread blinks finished probes during batch updates.
 LinkServer ships. Its default USB transport opens the first matching bootloader, so `verge-probe`
 supplies a `hidapi` transport that opens the selected one.
 
-The GUI takes its colours, type and icon from the Escapement Project's design tokens:
-`gui/src/tokens.rs`, the fonts in `gui/fonts/` and the icons in `gui/icons/` are copies of files
-the project's site repository generates. The fonts are Saira, Hanken Grotesk and Martian Mono,
-under the SIL Open Font License. `gui/fonts/README.md` records their roles and licences, and how
-to check the copies against the site's build. The window wears the face the strip's Desktop, Day
-and Night choose, kept in `verge-gui.json` in the user's config directory (`gui/src/settings.rs`).
-Desktop shows the day or the night face as the system prefers, and follows a change while it runs.
-On Linux, where winit reports no preference, it reads the desktop's colour-scheme setting through
-the XDG portal with `dark-light`; without a portal it shows night.
+The GUI's colours, type, widgets and focus ring are the Escapement Project's face for its desktop
+apps, which it shares with tickwave's viewer through
+[`escapement-tickwave-desktop`](https://github.com/Escapement-Project/tickwave/tree/main/crates/desktop).
+That crate holds the design tokens' colours and the fonts, and follows the desktop's day or night
+and its reduced-motion setting. A change to any of them is made there, and reaches verge with the
+tickwave release that carries it. `gui/src/style.rs` holds what is Verge's own.
+
+The window wears the face the strip's Desktop, Day and Night choose, kept in `verge-gui.json` in
+the user's config directory. Desktop shows the day or the night face as the system prefers, and
+follows a change while it runs. On Linux it reads the desktop's colour-scheme setting through the
+XDG portal; without a portal it shows night.
+
+The icons in `gui/icons/` are copies of files the project's site repository generates. To check the
+PNGs against its build, run this from the site repository:
+
+```
+uv run design/build.py --check ../verge/gui/icons/*.png
+```
 
 Verge's mark moves in two places: once at launch in the window's top strip, and in a loop above
 "Nothing" and "Plug in an MCU-Link" while nothing is attached. `gui/src/mark.rs` only draws it:
-its timing, shape and lines are `gui/src/tokens.rs`'s `mark` module, generated from the site's
-design tokens and marks with the landing page's, so the two cannot drift apart. The window follows
-the desktop's reduced-motion setting while it runs: the XDG portal's on Linux, the animation
-effects setting on Windows and "Reduce motion" on macOS. While the desktop asks for reduced motion,
-the mark holds still and egui's own animations finish at once. The tests hold it still, so their
+its timing, shape and lines come from the shared crate's `tokens::mark` module, generated from the
+same design tokens and marks as the landing page's. While the desktop asks for reduced motion, the
+mark holds still and egui's own animations finish at once. The tests hold it still, so their
 pictures do not depend on when they are taken.
 
 ## Testing
