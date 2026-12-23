@@ -7,6 +7,22 @@ compatibility.
 
 ## [Unreleased]
 
+### Added
+
+- In verge-gui, dragging along the graph's time axis selects an interval, and so does dragging
+  across the graph with Shift held.
+- The graph takes the keyboard: ← and → move along time, ↑ and ↓ zoom, and Home shows the whole
+  recording.
+- The rows of a graph with a trace and DIO lanes have handles that set their heights.
+
+### Changed
+
+- Scrolling over verge-gui's graph zooms, where it moved along time. Drag the graph, or scroll with
+  Shift held, to move.
+- The graph's vertical axis moves and zooms only with Fit Y off.
+- Markers show in a lane above the graph's rows, not as lines across them. The marker you pick has
+  its line across the rows. You can pick one in the lane as well as in the list.
+
 ## [0.2.0] - 2026-12-23
 
 cJTAG needs the Verge firmware v0.3.0. The rest works with v0.2.1 too.
