@@ -147,7 +147,9 @@ fn jlink_is_listed_with_the_isp_jumper_path() {
         .args(["isp", "enter"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("fit the ISP jumper"));
+        .stderr(predicate::str::contains(
+            "fit the ISP jumper (J3 on a standalone MCU-Link, J4 on an MCU-Link Pro)",
+        ));
 }
 
 /// Every label sits under the serials and every value under the states, whatever the line.
@@ -219,7 +221,7 @@ fn old_stock_is_sent_to_the_jumper() {
         .stderr(predicate::str::contains(
             "NXP's firmware V3.108 has no jumper-free update",
         ))
-        .stderr(predicate::str::contains("fit the ISP jumper"));
+        .stderr(predicate::str::contains("fit the ISP jumper (J3)"));
 }
 
 /// A flash the unit came back from in ISP mode went in, but the unit does not run it yet: a
@@ -250,9 +252,9 @@ fn flash_refuses_two_bootloaders() {
 #[test]
 fn an_image_that_never_comes_back_says_what_to_do() {
     // The layout fixture is a valid image the simulator does not recognise, so it boots to
-    // nothing, as an unknown image would.
+    // nothing, as a program for another chip would.
     tool("ours")
-        .args(["update", "--yes", "--file"])
+        .args(["update", "--yes", "--force", "--file"])
         .arg(fixture("layout.s19"))
         .assert()
         .failure()
@@ -262,18 +264,56 @@ fn an_image_that_never_comes_back_says_what_to_do() {
         .stderr(predicate::str::contains("verge list"));
 }
 
+/// A program for the user's own chip, linked at 0 as an LPC's or an nRF52's is, is stopped before
+/// the probe is asked for anything, on every way in.
+#[test]
+fn a_program_for_another_chip_does_not_go_on_the_probe() {
+    for (scenario, command) in [
+        ("ours", &["update"][..]),
+        ("isp", &["update"]),
+        ("isp", &["isp", "flash"]),
+    ] {
+        tool(scenario)
+            .args(command)
+            .args(["--yes", "--file"])
+            .arg(fixture("layout.elf"))
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(
+                "layout.elf is neither Verge nor NXP's firmware, and it would replace the probe's own firmware. To load a program onto your own chip, use a debugger, such as probe-rs, through the probe. If it is another firmware for the probe itself, pass --force",
+            ))
+            .stderr(predicate::str::contains("restart").not());
+    }
+    let record = temp_record("foreign");
+    tool("arrivals")
+        .args(["batch", "--yes", "--verge-any", "--count", "1", "--record"])
+        .arg(&record)
+        .arg("--file")
+        .arg(fixture("layout.elf"))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "the image is neither Verge nor NXP's firmware",
+        ))
+        .stderr(predicate::str::contains("--force").not());
+    assert!(!record.exists());
+}
+
 /// An image built for another USB ID boots on that ID, where the tool does not look: it says
 /// where the unit went rather than that it did not come back.
 #[test]
 fn an_image_on_another_usb_id_says_where_the_unit_went() {
-    use escapement_verge_probe::sim::{SimFirmware, firmware_srecord};
+    use escapement_verge_probe::sim::{SimFirmware, firmware_srecord_declaring};
     let image = std::env::temp_dir().join(format!("verge-cli-{}-other-id.s19", std::process::id()));
     std::fs::write(
         &image,
-        firmware_srecord(&SimFirmware::OtherId {
-            vid: 0x1209,
-            pid: 0x0001,
-        }),
+        firmware_srecord_declaring(
+            &SimFirmware::OtherId {
+                vid: 0x1209,
+                pid: 0x0001,
+            },
+            0b1,
+        ),
     )
     .unwrap();
     tool("ours")
@@ -376,7 +416,7 @@ fn help_has_examples() {
 
 #[test]
 fn flashing_a_unit_already_in_isp_mode_says_it_may_not_be_an_mculink() {
-    let image = sim_image("isp-warning", None);
+    let image = sim_image("isp-warning", Some(0b1));
     for command in [&["isp", "flash"][..], &["update"]] {
         tool("isp")
             .args(command)
@@ -394,7 +434,7 @@ fn flashing_a_unit_already_in_isp_mode_says_it_may_not_be_an_mculink() {
 /// The warning is for a unit that was in ISP mode already; a jumper-free update knows its unit.
 #[test]
 fn a_jumper_free_update_does_not_carry_the_isp_warning() {
-    let image = sim_image("no-isp-warning", None);
+    let image = sim_image("no-isp-warning", Some(0b1));
     tool("ours")
         .args(["update", "--file"])
         .arg(&image)
@@ -722,8 +762,8 @@ fn flash_says_which_boards_the_image_is_built_for() {
     for (name, boards, built_for) in [
         (
             "flash-plain",
-            None,
-            "The image declares no boards, so verge takes it as a Verge image for the standalone MCU-Link only.",
+            Some(0b1),
+            "The image is built for the standalone MCU-Link only.",
         ),
         (
             "flash-pro",
@@ -735,10 +775,17 @@ fn flash_says_which_boards_the_image_is_built_for() {
             Some(0b11),
             "The image is built for the standalone MCU-Link and the MCU-Link Pro.",
         ),
+        (
+            "flash-foreign",
+            None,
+            "The image is neither Verge nor NXP's firmware, so nothing says that a probe runs it.",
+        ),
     ] {
         let image = sim_image(name, boards);
         tool("isp")
-            .args(["isp", "flash", "--file"])
+            .args(["isp", "flash"])
+            .args(boards.is_none().then_some("--force"))
+            .arg("--file")
             .arg(&image)
             .assert()
             .failure()
@@ -768,7 +815,7 @@ fn inspect_says_which_boards_an_image_declares() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "declares no boards, so verge takes it as a Verge image for the standalone MCU-Link only",
+            "declares no boards, so it is no Verge image: verge puts it on a probe only with --force",
         ));
 }
 
@@ -870,7 +917,7 @@ fn the_jumper_advice_names_the_image_and_the_board() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(format!(
-            "run `verge isp flash --file {}`",
+            "fit the ISP jumper (J4), plug it back in, and run `verge isp flash --file {}`",
             image.display()
         )))
         .stderr(predicate::str::contains(
@@ -1041,7 +1088,7 @@ fn isp_reset_takes_a_port_among_two_bootloaders() {
 
 #[test]
 fn isp_flash_takes_a_port_among_two_bootloaders() {
-    let image = sim_image("isp-flash-port", None);
+    let image = sim_image("isp-flash-port", Some(0b1));
     tool("two-isp")
         .args(["isp", "flash", "--yes", "--port", "1-2", "--file"])
         .arg(&image)

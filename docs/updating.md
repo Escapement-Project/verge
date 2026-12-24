@@ -16,6 +16,11 @@ four ways:
 - Anything else needs the ISP jumper, the J-Link firmware that LinkServer ships included. Fit it
   before you plug the probe in: the bootloader reads the pin as it starts.
 
+The ISP jumper is [J3 on the standalone
+MCU-Link](https://escapement-project.github.io/verge/#mcu-link-J3) and [J4 on the MCU-Link
+Pro](https://escapement-project.github.io/verge/#pro-J4). J4 on the standalone MCU-Link is another
+jumper, which turns its serial port off.
+
 verge does not update a probe a debugger holds. Close the debugger first: `verge list` then shows
 the probe's way to update again.
 
@@ -24,7 +29,7 @@ daplink-rs's MCU-Link build by its USB strings and leaves every other device wit
 
 verge recognises a probe running the J-Link firmware that LinkServer ships for the MCU-Link by its
 USB ID alone. It doesn't open the probe, so the listing shows neither the board nor the firmware's
-version. The ISP jumper is its way to an update: J4 on the MCU-Link Pro.
+version. The ISP jumper is its way to an update.
 
 A probe running NXP's V2.x firmware, which speaks HID only, verge cannot ask what it runs: it lists
 the probe as probably running NXP's firmware, and a batch leaves it out.
@@ -40,9 +45,13 @@ verge update --file IMAGE       # an ELF or S-record file
 verge update --stock            # NXP's firmware, from LinkServer
 ```
 
-`--file` takes any image file, such as your own build. A release tag works with or without its `v`.
-`update` refuses a release the probe already runs, or one older than it. `--force` installs it
-anyway.
+`--file` takes a Verge build, or one of LinkServer's files. The image goes into the probe itself. To
+load a program onto your own chip, use a debugger, such as probe-rs, through the probe. verge refuses
+a file that is neither Verge nor NXP's firmware. If it is another firmware for the probe, `--force`
+installs it.
+
+A release tag works with or without its `v`. `update` refuses a release the probe already runs, or
+one older than it. `--force` installs that too.
 
 verge asks before it downloads a release, showing the repository, the tag and the size, and again
 before it flashes. `--yes` answers both. Without `--yes`, a download needs a terminal to ask at. A
@@ -60,10 +69,9 @@ and lists each probe's board.
 
 A Verge image says which boards it runs on, in a [board
 declaration](https://github.com/Escapement-Project/mculink-verge/blob/HEAD/README.md#the-board-declaration)
-inside the image. An image without one runs only on the standalone MCU-Link. verge checks releases
-and local files against the probe's board. It refuses a board the image does not declare, and a
-board it does not know, such as an MCU-Link MR. NXP's firmware goes on any board NXP's firmware
-supports.
+inside the image, which is also how verge knows a file is Verge. verge checks releases and local
+files against the probe's board. It refuses a board the image does not declare, and a board it does
+not know, such as an MCU-Link MR. NXP's firmware goes on any board NXP's firmware supports.
 
 verge knows LinkServer's files by their names. `--file` with an `MCU-LINK_CMSIS-DAP_V*.s19` file
 installs NXP's firmware, which goes on any board, as `--stock` does. An `MCU-MINI_` file is the
@@ -117,7 +125,7 @@ verge isp info    # report the bootloader's version
 `reset` and `info` write nothing.
 
 `flash` takes the same image options as `update`, `--release`, `--file` and `--stock`, and asks the
-same questions.
+same questions. It takes `--force` for a file, as `update` does.
 
 Every LPC55S69 bootloader has the same USB identity, so verge cannot tell an MCU-Link in ISP mode
 from another LPC55S69 board. It says so before it flashes a probe that was already in ISP mode. By

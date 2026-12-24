@@ -9,7 +9,7 @@ use egui::{
 };
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{FaceChoice, KeptFace, NIGHT, Pending, motion, picker};
-use escapement_verge_probe::board::{self, Board};
+use escapement_verge_probe::board::Board;
 use escapement_verge_probe::cache::Cache;
 use escapement_verge_probe::detect::{DENIED, Firmware, Guess, Hardware, Jumpered, State};
 use escapement_verge_probe::image::{Image, PAGE};
@@ -864,6 +864,8 @@ impl VergeApp {
             version,
         });
         self.choice = Choice::File;
+        // Insisting was about another image.
+        self.force = false;
         self.notice = None;
         // A question asked about another image no longer stands.
         self.confirming = None;
@@ -961,9 +963,12 @@ impl VergeApp {
             Choice::File => match &self.picked {
                 None => blocked("Pick a file", "Pick an ELF or S-record, or drop one on the window.".into()),
                 Some(Picked { image: Err(error), .. }) => blocked("Not an image", error.clone()),
-                Some(Picked {
-                    path, image: Ok(_), ..
-                }) => {
+                Some(Picked { path, version, .. })
+                    if let Err(error) = source::check_file(path, version, self.force) =>
+                {
+                    blocked("Not a probe's firmware", sentence(&error.to_string()))
+                }
+                Some(Picked { path, .. }) => {
                     let name = path
                         .file_name()
                         .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
@@ -1002,34 +1007,19 @@ impl VergeApp {
         action
     }
 
-    /// The picked file's image, where it read as one.
-    fn picked_image(&self) -> Option<&Image> {
-        match &self.picked {
-            Some(Picked {
-                image: Ok(image), ..
-            }) => Some(image),
-            _ => None,
-        }
-    }
-
     /// The question's sentence on the boards the image is built for, where the unit cannot say
     /// its own: stock's goes on any, a file says, and a release says only once it is downloaded.
     fn built_for(&self, source: &Source) -> Option<String> {
         match source {
             Source::Stock(_) => None,
-            // NXP's own file goes on any board.
-            Source::File(_)
-                if self
-                    .picked
-                    .as_ref()
-                    .is_some_and(|picked| picked.version.is_stock()) =>
-            {
-                None
-            }
-            Source::File(_) => self
-                .picked_image()
-                .and_then(|image| board::image_is_for(image).ok())
-                .map(|clause| format!("The image {clause}.")),
+            Source::File(_) => match &self.picked {
+                Some(Picked {
+                    image: Ok(image),
+                    version,
+                    ..
+                }) => source::built_for(image, version).ok().flatten(),
+                _ => None,
+            },
             Source::Release(_) => Some(
                 "A release says which boards it is built for only once it is downloaded.".into(),
             ),
@@ -1675,7 +1665,11 @@ impl VergeApp {
         field(ui, "Path", |ui| match offer.best() {
             Some(path) => wrapping(
                 ui,
-                text(Role::Body, format!("{path}. {}", path.describe())).color(face.ink),
+                text(
+                    Role::Body,
+                    format!("{path}. {}", path.describe(&unit.hardware())),
+                )
+                .color(face.ink),
             ),
             None => wrapping(ui, text(Role::Body, "None.").color(face.ink_2)),
         });
@@ -1921,6 +1915,7 @@ impl VergeApp {
                     let selected = self.choice == choice;
                     if ui.add(choice_button(face, words, selected)).clicked() {
                         self.choice = choice;
+                        self.force = false;
                         self.confirming = None;
                         self.entering = None;
                         if choice == Choice::File && self.picked.is_none() {
@@ -2019,15 +2014,28 @@ impl VergeApp {
         let release_refused = self.choice == Choice::Release
             && matches!((&self.release, unit.and_then(Unit::build)), (Some(Ok(release)), Some(build))
                 if matches!(build.compare(&release.tag), escapement_verge_probe::version::Relation::UpToDate | escapement_verge_probe::version::Relation::Ahead));
-        if unit.is_some() && (release_refused || (self.force && self.choice == Choice::Release)) {
+        let foreign = self.choice == Choice::File
+            && matches!(
+                &self.picked,
+                Some(Picked {
+                    image: Ok(_),
+                    version: ImageVersion::Foreign,
+                    ..
+                })
+            );
+        let insist = if release_refused || (self.force && self.choice == Choice::Release) {
+            Some(
+                "Install anyway: flash this release even though the probe runs the same or a newer build",
+            )
+        } else {
+            foreign.then_some("Flash anyway: this is another firmware for the probe itself")
+        };
+        if let Some(insist) = insist.filter(|_| unit.is_some()) {
             Frame::new()
                 .stroke(Stroke::new(1.0, face.attention_ink))
                 .inner_margin(Margin::same(space::S as i8))
                 .show(ui, |ui| {
-                    ui.checkbox(
-                        &mut self.force,
-                        text(Role::Body, "Install anyway: flash this release even though the probe runs the same or a newer build").color(face.ink),
-                    );
+                    ui.checkbox(&mut self.force, text(Role::Body, insist).color(face.ink));
                 });
         }
     }

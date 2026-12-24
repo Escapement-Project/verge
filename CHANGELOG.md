@@ -10,7 +10,15 @@ compatibility.
 ### Added
 
 - An archive for Linux on 64-bit ARM, such as a Raspberry Pi with a 64-bit system.
-- The Linux archives hold the udev rules that let your user open the probe.
+- The Linux archives hold the udev rules that let your user open the probe, over SSH and on a CI
+  runner too.
+
+### Changed
+
+- `--file`, and a file picked in verge-gui, has to be Verge or NXP's firmware. A program for your own
+  chip used to replace the probe's firmware. `--force`, or "Flash anyway" in verge-gui, installs
+  another firmware for the probe.
+- Messages name the ISP jumper: J3 on the standalone MCU-Link, J4 on the MCU-Link Pro.
 
 ### Fixed
 

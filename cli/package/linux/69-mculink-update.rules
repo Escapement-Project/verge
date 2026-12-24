@@ -1,9 +1,10 @@
-# Lets whoever is logged in open an MCU-Link probe without root. Copy this file to
-# /etc/udev/rules.d/, run `sudo udevadm control --reload`, and plug the probe in again.
+# Lets you open an MCU-Link probe without root: whoever is logged in at the computer, and members of
+# the plugdev group, who may be on SSH or a CI runner. Copy this file to /etc/udev/rules.d/, run
+# `sudo udevadm control --reload`, and plug the probe in again.
 
 # An MCU-Link running a CMSIS-DAP firmware, NXP's or Verge
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1fc9", ATTRS{idProduct}=="0143", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1fc9", ATTRS{idProduct}=="0143", MODE="0660", GROUP="plugdev", TAG+="uaccess"
 # daplink-rs, under Arm's DAPLink ID
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0d28", ATTRS{idProduct}=="0204", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0d28", ATTRS{idProduct}=="0204", MODE="0660", GROUP="plugdev", TAG+="uaccess"
 # The LPC55S69 ROM bootloader, ISP mode
-KERNEL=="hidraw*", ATTRS{idVendor}=="1fc9", ATTRS{idProduct}=="0021", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1fc9", ATTRS{idProduct}=="0021", MODE="0660", GROUP="plugdev", TAG+="uaccess"

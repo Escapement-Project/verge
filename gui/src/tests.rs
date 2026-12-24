@@ -1988,7 +1988,11 @@ fn ours_goes_on_a_pro_only_where_its_image_declares_it() {
         build: "v0.3.0".into(),
     };
     let plain = dir.join("plain.s19");
-    std::fs::write(&plain, firmware_srecord(&ours)).unwrap();
+    std::fs::write(
+        &plain,
+        escapement_verge_probe::sim::firmware_srecord_declaring(&ours, 1),
+    )
+    .unwrap();
     let pro = dir.join("pro.s19");
     std::fs::write(
         &pro,
@@ -2222,7 +2226,11 @@ fn the_jumper_advice_names_the_board_and_the_image() {
         build: "v0.3.0".into(),
     };
     let plain = dir.join("plain.s19");
-    std::fs::write(&plain, firmware_srecord(&ours)).unwrap();
+    std::fs::write(
+        &plain,
+        escapement_verge_probe::sim::firmware_srecord_declaring(&ours, 1),
+    )
+    .unwrap();
     let pro = dir.join("pro.s19");
     std::fs::write(
         &pro,
@@ -2333,7 +2341,11 @@ fn the_question_names_the_boards_of_the_file_it_flashes() {
         escapement_verge_probe::sim::firmware_srecord_declaring(&ours, 1 << 1),
     )
     .unwrap();
-    std::fs::write(&plain, firmware_srecord(&ours)).unwrap();
+    std::fs::write(
+        &plain,
+        escapement_verge_probe::sim::firmware_srecord_declaring(&ours, 1),
+    )
+    .unwrap();
     drop_file(&mut h, &pro);
     until(&mut h, "Flash pro.s19");
     press(&mut h, "Flash pro.s19");
@@ -4335,29 +4347,43 @@ fn the_question_says_what_a_file_is_for_as_the_command_line_does() {
         }),
     )
     .unwrap();
-    let plain = dir.join("plain.s19");
+    // Nothing in the file says it is Verge.
+    let blinky = dir.join("blinky.s19");
     std::fs::write(
-        &plain,
+        &blinky,
         firmware_srecord(&SimFirmware::Ours {
             build: "v0.3.0".into(),
         }),
     )
     .unwrap();
+    let anyway = "Flash anyway: this is another firmware for the probe itself";
     let mut h = harness(sim_app(SimBus::scenario("isp").unwrap(), vec![]));
     until(&mut h, "Install v0.3.0");
     drop_file(&mut h, &nxp);
     until(&mut h, "Flash MCU-LINK_CMSIS-DAP_V3_172.s19");
+    assert!(h.query_by_label(anyway).is_none());
     press(&mut h, "Flash MCU-LINK_CMSIS-DAP_V3_172.s19");
     h.get_by_label_contains("LPC55S69 board. Flash MCU-LINK_CMSIS-DAP_V3_172.s19 onto");
     assert!(h.query_by_label_contains("The image").is_none());
     press(&mut h, "Back");
-    drop_file(&mut h, &plain);
-    until(&mut h, "Flash plain.s19");
-    press(&mut h, "Flash plain.s19");
-    h.get_by_label_contains(&format!(
-        "The image declares no boards, so verge takes it as a Verge image for the {} only. Flash plain.s19",
-        Board::McuLink
-    ));
+    drop_file(&mut h, &blinky);
+    until(&mut h, "Not a probe's firmware");
+    h.get_by_label_contains("blinky.s19 is neither Verge nor NXP's firmware");
+    press(&mut h, anyway);
+    until(&mut h, "Flash blinky.s19");
+    press(&mut h, "Flash blinky.s19");
+    h.get_by_label_contains(
+        "The image is neither Verge nor NXP's firmware, so nothing says that a probe runs it. Flash blinky.s19",
+    );
+    press(&mut h, "Back");
+    // The tick was about this file: it does not follow the choice to a release, or to a new file.
+    press(&mut h, "Release");
+    press(&mut h, "File");
+    until(&mut h, "Not a probe's firmware");
+    press(&mut h, anyway);
+    until(&mut h, "Flash blinky.s19");
+    drop_file(&mut h, &blinky);
+    until(&mut h, "Not a probe's firmware");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
