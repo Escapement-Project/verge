@@ -7,6 +7,11 @@ compatibility.
 
 ## [Unreleased]
 
+### Fixed
+
+- verge-gui keeps recording while the disk stalls. A stall of about a second used to end the
+  recording.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added
