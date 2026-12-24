@@ -127,7 +127,9 @@ The file's name picks the format:
 A name with none of these writes a tickwave recording, or what `--csv` or `--tickwave` asks for.
 verge refuses a flag that the name contradicts, such as `--csv` with `run.sr`.
 
-`--dio` records the edges of the Pro's DIO pins too: `--dio 0,3`, `dio0` to `dio3`, or `all`.
+`--dio` records the edges of the Pro's DIO pins too: `--dio 0,3`, `dio0` to `dio3`, or `all`. Where
+the probe lost edges, the pins' levels are unknown. When a recording is cut short, as when the probe
+is unplugged, they are unknown for about its last 10 ms too: edges from then may not have arrived.
 
 The low range lowers the target's supply by up to about 90 mV, so a target can draw a little
 differently on each range.
@@ -151,8 +153,8 @@ the probe's total gives it, worked out from the samples either side, so the reco
 total. Samples marked under range are high on a logic channel of their own, `UNDER`.
 
 A sigrok session shows each DIO pin recorded as a logic channel at the sample rate, with a pulse
-shorter than a sample stretched to one sample. Where the probe lost DIO edges, the pins' levels are
-unknown, and a logic channel `DIO_GAP` is high.
+shorter than a sample stretched to one sample. Where the pins' levels are unknown, a logic channel
+`DIO_GAP` is high.
 
 ### CSV
 
@@ -160,8 +162,8 @@ CSV has one line per sample: its sequence number, its time in ns since the captu
 millivolts, nanoamps, and the current range it was read on: `low`, `high`, or `under` for a sample
 marked under range. Then come the levels of the DIO pins recorded, and `dio_gap`. Each edge of
 those pins is a line of its own, in time order, with its time and the levels after it. Where the
-probe lost DIO edges, `dio_gap` is 1 and the levels are empty; a line at each end of the loss marks
-where it starts and where the levels are known again.
+levels are unknown, `dio_gap` is 1 and the levels are empty. A line of its own marks where that
+starts, and another where the levels are known again.
 
 `--out - --csv` writes the CSV to stdout, for a pipe. verge's own lines go to stderr, so stdout
 holds the CSV and nothing else.
