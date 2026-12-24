@@ -881,7 +881,10 @@ fn list<B: Bus>(bus: &B, verbose: bool, serial: Option<&str>) -> Result<()> {
                 notes.next().map_or("not possible as it is", String::as_str),
             )?,
             [best, rest @ ..] => {
-                row("update", &format!("{best}. {}", best.describe()))?;
+                row(
+                    "update",
+                    &format!("{best}. {}", best.describe(&unit.hardware())),
+                )?;
                 for other in rest {
                     row("or", &other.to_string())?;
                 }
@@ -1073,7 +1076,8 @@ fn update_unit<B: Bus, H: Http>(
                 match no.downcast_ref::<Ended>() {
                     Some(ended) if ended.code == 1 => Ended::new(
                         format!(
-                            "Nothing was downloaded. {notes} To use the jumper: unplug the probe, fit the ISP jumper, plug it back in, and run `verge isp flash` with {}.",
+                            "Nothing was downloaded. {notes} To use the jumper: unplug the probe, fit the {}, plug it back in, and run `verge isp flash` with {}.",
+                            unit.hardware().isp_jumper(),
                             image_for(unit)
                         ),
                         1,
@@ -1085,7 +1089,8 @@ fn update_unit<B: Bus, H: Http>(
         })?;
         let again = again(&args.source, &loaded.version, github);
         bail!(
-            "this probe cannot be updated without the jumper now. {notes} To use the jumper: unplug the probe, fit the ISP jumper, plug it back in, and run `{again}`. {}",
+            "this probe cannot be updated without the jumper now. {notes} To use the jumper: unplug the probe, fit the {}, plug it back in, and run `{again}`. {}",
+            unit.hardware().isp_jumper(),
             in_isp_mode(unit)
         );
     }
@@ -1749,7 +1754,7 @@ fn bootloader<B: Bus>(bus: &B, serial: Option<&str>, stock: bool, cancel: &Cance
     if unit.state == State::JLink {
         bail!(
             "The probe runs J-Link firmware. {}",
-            Path::Jumper.describe()
+            Path::Jumper.describe(&unit.hardware())
         );
     }
     if let Err(refused) = update::check_entry(unit, stock) {
@@ -1999,10 +2004,10 @@ fn explain(error: UpdateError, again: Option<&str>, unit: Option<&Unit>) -> anyh
         (UpdateError::NoReturn(_) | UpdateError::Ambiguous { .. }, _) => {
             Some("`verge list` shows what is attached now.".to_owned())
         }
-        (UpdateError::OtherId { .. }, _) => Some(
-            "To bring it back, fit the ISP jumper and flash an image that uses an ID the tool looks for."
-                .to_owned(),
-        ),
+        (UpdateError::OtherId { .. }, _) => Some(format!(
+            "To bring it back, fit the {} and flash an image that uses an ID the tool looks for.",
+            unit.map_or(Hardware::Unknown, Unit::hardware).isp_jumper()
+        )),
         _ => None,
     };
     match next {

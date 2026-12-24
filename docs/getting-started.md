@@ -88,8 +88,9 @@ checksum before it writes anything. It asks before it downloads, showing the rep
 the size, and asks again before it flashes. `--yes` answers both questions for you.
 
 A probe running NXP's firmware from V3.122 on updates without a jumper. So does a probe already
-running Verge. Older NXP firmware needs the ISP jumper, fitted before you plug the probe in. verge
-tells you which case you have, and [Updating and recovery](updating.md) covers each one.
+running Verge. Older NXP firmware needs the ISP jumper, fitted before you plug the probe in: J3 on the
+standalone MCU-Link, J4 on the MCU-Link Pro. verge tells you which case you have, and [Updating and
+recovery](updating.md) covers each one.
 
 With more than one probe attached, name the one you mean with its serial number:
 

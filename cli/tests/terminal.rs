@@ -217,7 +217,7 @@ fn a_no_to_the_jumper_download_still_says_how() {
     let rest = p.exp_string("[exit 1]").unwrap();
     assert!(rest.contains("Nothing was downloaded."), "{rest}");
     assert!(
-        rest.contains("To use the jumper: unplug the probe, fit the ISP jumper, plug it back in, and run `verge isp flash` with an image built for a standalone MCU-Link."),
+        rest.contains("To use the jumper: unplug the probe, fit the ISP jumper (J3), plug it back in, and run `verge isp flash` with an image built for a standalone MCU-Link."),
         "{rest}"
     );
     assert!(!rest.contains("ERROR"), "{rest}");

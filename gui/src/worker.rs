@@ -383,37 +383,40 @@ fn update_error(error: &UpdateError, board: Option<Board>) -> JobError {
         }
         _ => {}
     }
+    let jumper = board
+        .map_or(Hardware::Unknown, Hardware::Board)
+        .isp_jumper();
     let (advice, left_in_isp) = match error {
         UpdateError::Isp(_) => (
             Some(
-                "The probe may be in ISP mode with a partial image. Flashing it again recovers it.",
+                "The probe may be in ISP mode with a partial image. Flashing it again recovers it."
+                    .to_owned(),
             ),
             true,
         ),
         UpdateError::NoReturn(_) => (
-            Some(
-                "Look at what is attached now. If the probe stays away, fit the ISP jumper and flash it again.",
-            ),
+            // The message names the jumper to fit if the probe stays away.
+            Some("Look at what is attached now.".to_owned()),
             false,
         ),
-        UpdateError::Ambiguous { .. } => (Some("Look at what is attached now."), false),
+        UpdateError::Ambiguous { .. } => (Some("Look at what is attached now.".to_owned()), false),
         UpdateError::OtherId { .. } => (
-            Some(
-                "To bring it back, fit the ISP jumper and flash an image that uses an ID the tool looks for.",
-            ),
+            Some(format!(
+                "To bring it back, fit the {jumper} and flash an image that uses an ID the tool looks for."
+            )),
             false,
         ),
         UpdateError::Entry(EntryError::DaplinkRsBusy) => {
-            (Some("Try again once it has finished."), false)
+            (Some("Try again once it has finished.".to_owned()), false)
         }
         UpdateError::NoBootloader(_) | UpdateError::OursEntry(_) | UpdateError::Entry(_) => {
-            (Some("Use the ISP jumper instead."), false)
+            (Some(format!("Use the {jumper} instead.")), false)
         }
         _ => (None, false),
     };
     JobError {
         message: error.to_string(),
-        advice: advice.map(str::to_owned),
+        advice,
         left_in_isp,
         stopped: None,
     }

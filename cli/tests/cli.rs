@@ -147,7 +147,9 @@ fn jlink_is_listed_with_the_isp_jumper_path() {
         .args(["isp", "enter"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("fit the ISP jumper"));
+        .stderr(predicate::str::contains(
+            "fit the ISP jumper (J3 on a standalone MCU-Link, J4 on an MCU-Link Pro)",
+        ));
 }
 
 /// Every label sits under the serials and every value under the states, whatever the line.
@@ -219,7 +221,7 @@ fn old_stock_is_sent_to_the_jumper() {
         .stderr(predicate::str::contains(
             "NXP's firmware V3.108 has no jumper-free update",
         ))
-        .stderr(predicate::str::contains("fit the ISP jumper"));
+        .stderr(predicate::str::contains("fit the ISP jumper (J3)"));
 }
 
 /// A flash the unit came back from in ISP mode went in, but the unit does not run it yet: a
@@ -870,7 +872,7 @@ fn the_jumper_advice_names_the_image_and_the_board() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(format!(
-            "run `verge isp flash --file {}`",
+            "fit the ISP jumper (J4), plug it back in, and run `verge isp flash --file {}`",
             image.display()
         )))
         .stderr(predicate::str::contains(

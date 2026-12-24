@@ -1675,7 +1675,11 @@ impl VergeApp {
         field(ui, "Path", |ui| match offer.best() {
             Some(path) => wrapping(
                 ui,
-                text(Role::Body, format!("{path}. {}", path.describe())).color(face.ink),
+                text(
+                    Role::Body,
+                    format!("{path}. {}", path.describe(&unit.hardware())),
+                )
+                .color(face.ink),
             ),
             None => wrapping(ui, text(Role::Body, "None.").color(face.ink_2)),
         });
