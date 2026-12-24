@@ -10,7 +10,8 @@ compatibility.
 ### Added
 
 - An archive for Linux on 64-bit ARM, such as a Raspberry Pi with a 64-bit system.
-- The Linux archives hold the udev rules that let your user open the probe.
+- The Linux archives hold the udev rules that let your user open the probe, over SSH and on a CI
+  runner too.
 
 ### Changed
 

@@ -55,7 +55,8 @@ After that it opens like any other app. Move it to Applications first if you wan
 ### USB permissions on Linux
 
 On Linux, your user needs permission to open the probe. A udev rules file gives it to whoever is
-logged in. The file is in the archive, and [in verge's
+logged in at the computer, and to members of the `plugdev` group. The file is in the archive, and [in
+verge's
 repository](https://github.com/Escapement-Project/verge/blob/HEAD/cli/package/linux/69-mculink-update.rules).
 From the folder it's in:
 
@@ -66,6 +67,18 @@ sudo udevadm control --reload
 
 Then plug the probe in again. If you already use probe-rs, its rules cover debugging, but not
 updating the probe.
+
+Over SSH, or for the user a CI runner works as, it takes the group. Add the user to it, with that
+user's name for `USER`:
+
+```
+sudo groupadd --force --system plugdev
+sudo usermod --append --groups plugdev USER
+sudo udevadm control --reload
+sudo udevadm trigger
+```
+
+It counts from that user's next login, or once the runner has restarted.
 
 ## See what is attached
 
