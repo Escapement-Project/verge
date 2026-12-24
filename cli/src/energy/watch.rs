@@ -200,7 +200,7 @@ impl Model {
     fn mean_power(&self) -> Option<f64> {
         let (nanojoules, pairs) = self.last?.total?;
         let seconds = pairs as f64 / self.rate?;
-        (seconds > 0.0).then(|| nanojoules as f64 * 1e-9 / seconds)
+        (seconds > 0.0).then_some(nanojoules as f64 * 1e-9 / seconds)
     }
 
     fn pair_text(&self) -> String {
