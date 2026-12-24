@@ -44,7 +44,7 @@ you don't have permission to open it. The lines below say which.
 | 1 | it didn't, or the answer to a question was no |
 | 2 | it didn't understand the command |
 | 3 | the probe isn't running its firmware yet, and the message says what to do |
-| 130 | somebody pressed Ctrl-C |
+| 130 | Ctrl-C stopped an update or a question |
 
 ## A test job
 

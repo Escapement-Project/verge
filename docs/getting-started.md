@@ -23,12 +23,15 @@ like:
 | Linux PC | the one ending in `x86_64-linux.tar.gz` |
 | Raspberry Pi, or another 64-bit ARM Linux | the one ending in `aarch64-linux.tar.gz` |
 
+We haven't tried the Mac version with a real probe yet, so if you use it, [tell us](help.md#ask-us)
+how it went.
+
 If you'd rather build it yourself, [verge's README](../README.md) says how.
 
 There's nothing to install: `verge` is the command and `verge-gui` is the app (`Verge.app` on a
-Mac). On Linux, you also need to [give yourself permission to use the
-probe](#usb-permissions-on-linux), once. On a Mac, the app is [blocked the first time you open
-it](#the-app-on-a-mac).
+Mac). Windows and macOS already have the drivers the probe needs. On Linux, you also need to [give
+yourself permission to use the probe](#usb-permissions-on-linux), once. On a Mac, the app is
+[blocked the first time you open it](#the-app-on-a-mac).
 
 ## Put it on the probe
 

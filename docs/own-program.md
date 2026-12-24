@@ -16,11 +16,12 @@ does that.
 ## Run the `verge` command
 
 This Python script turns on the power to a board, records what the board draws for ten seconds, and
-prints the average and the peak. It needs a Pro, wired as in [Measure your board's
-current](measure-current.md).
+prints the average and the peak. It needs a Pro that powers the board, wired as in [Measure your
+board's current](measure-current.md#if-the-pro-powers-your-board). If your board has its own supply,
+leave out the line that turns the power on.
 
 ```python
-import csv, io, subprocess
+import csv, io, subprocess, time
 
 PROBE = "EV3E7A91C2"  # yours is in `verge list`
 
@@ -31,6 +32,7 @@ def verge(*args):
     return done.stdout
 
 verge("power", "on")
+time.sleep(1)  # let the board start
 text = verge("energy", "record", "--for", "10s",
              "--csv", "--out", "-")
 

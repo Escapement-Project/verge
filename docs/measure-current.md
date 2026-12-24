@@ -4,7 +4,8 @@ If your board runs from a battery, you'll want to know where the current goes. W
 in line with the board's supply and it records current and voltage while you carry on debugging. You
 can watch the graph live, or save the recording and look through it later.
 
-You need the Pro for this. The small probe can't measure current.
+You need the Pro for this, with [Verge installed on it](getting-started.md). The small probe can't
+measure current.
 
 ## How it works
 
@@ -95,6 +96,9 @@ A sleeping board draws so little that small things get in the way:
   range when the current drops.
 - **Look at the average, not one sample.** For about a millisecond after the current drops, the
   board partly runs from its own capacitors, so the reading dips below what it really uses.
+
+To see what your board draws asleep and awake, open the recording in the desktop app and drag along
+the time axis over one stretch. It shows that stretch's length, average current and energy.
 
 [Energy readings in detail](energy.md) says how accurate each range is, and what the marks in a
 recording mean.

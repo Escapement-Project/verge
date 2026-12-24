@@ -364,8 +364,8 @@ shows how to wire it.
 | `--dio PINS` | `record` | records the DIO pins too: `0,3`, `dio0` to `dio3`, or `all` |
 
 The capture runs in the probe, so it goes on after `start` returns. `start` clears the total and
-replaces a capture that's running. It can also calibrate first, which cuts the power through J9 for
-about 0.2 s, so your board may restart.
+replaces a capture that's running. If the last calibration failed, or J18 has moved since, it
+calibrates first. That cuts the power through J9 for about 0.2 s, so your board may restart.
 
 `watch` and `record` join a capture that's already running, with the rate and range it has, and
 leave it running when they end. They warn if you ask for another range, and stop only a capture they
