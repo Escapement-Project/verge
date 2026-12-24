@@ -19,6 +19,7 @@ energy. Its desktop app, verge-gui, does the same in a window.
 Each verge release has one archive per system:
 
 - Linux on x86_64, with glibc 2.35 or newer;
+- Linux on 64-bit ARM, such as a Raspberry Pi with a 64-bit system, with glibc 2.35 or newer;
 - Windows on x86_64;
 - macOS, one program for both Apple silicon and Intel.
 
@@ -53,22 +54,18 @@ After that it opens like any other app. Move it to Applications first if you wan
 
 ### USB permissions on Linux
 
-On Linux, your user has to be allowed to open two devices: the probe's CMSIS-DAP interface, and the
-bootloader's HID interface that an update talks to. These udev rules allow it for whoever is logged
-in:
+On Linux, your user needs permission to open the probe. A udev rules file gives it to whoever is
+logged in. The file is in the archive, and [in verge's
+repository](https://github.com/Escapement-Project/verge/blob/HEAD/cli/package/linux/69-mculink-update.rules).
+From the folder it's in:
 
 ```
-# /etc/udev/rules.d/69-mculink-update.rules
-# An MCU-Link running a CMSIS-DAP firmware, NXP's or Verge
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1fc9", ATTRS{idProduct}=="0143", TAG+="uaccess"
-# daplink-rs, under Arm's DAPLink ID
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0d28", ATTRS{idProduct}=="0204", TAG+="uaccess"
-# The LPC55S69 ROM bootloader, ISP mode
-KERNEL=="hidraw*", ATTRS{idVendor}=="1fc9", ATTRS{idProduct}=="0021", TAG+="uaccess"
+sudo cp 69-mculink-update.rules /etc/udev/rules.d/
+sudo udevadm control --reload
 ```
 
-Save them as that file, run `sudo udevadm control --reload`, and plug the probe in again. If you
-already use probe-rs, its udev rules cover the first line.
+Then plug the probe in again. If you already use probe-rs, its rules cover debugging, but not
+updating the probe.
 
 ## See what is attached
 

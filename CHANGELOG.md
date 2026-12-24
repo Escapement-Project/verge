@@ -7,6 +7,11 @@ compatibility.
 
 ## [Unreleased]
 
+### Added
+
+- An archive for Linux on 64-bit ARM, such as a Raspberry Pi with a 64-bit system.
+- The Linux archives hold the udev rules that let your user open the probe.
+
 ### Fixed
 
 - When a capture is cut short, as when the probe is unplugged, the DIO pins' levels over its last
