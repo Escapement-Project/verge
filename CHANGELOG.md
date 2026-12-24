@@ -7,6 +7,8 @@ compatibility.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
 ### Added
 
 - An archive for Linux on 64-bit ARM, such as a Raspberry Pi with a 64-bit system.
@@ -93,7 +95,8 @@ Works with the Verge firmware v0.2.0, and with v0.1.0.
 
 The first release.
 
-[Unreleased]: https://github.com/Escapement-Project/verge/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Escapement-Project/verge/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Escapement-Project/verge/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Escapement-Project/verge/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Escapement-Project/verge/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Escapement-Project/verge/compare/v0.1.0...v0.1.1
