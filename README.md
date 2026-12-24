@@ -8,12 +8,15 @@ captures. Both are built on verge-probe.
 [Verge's page](https://escapement-project.github.io/verge/) covers using them. Its docs live here
 and in mculink-verge:
 
-- [Getting started](docs/getting-started.md): installing verge, and the first update.
-- [Updating and recovery](docs/updating.md): how each firmware updates, the jumpers, ISP mode,
-  updating many probes, and releases.
-- [The desktop app](docs/desktop-app.md): verge-gui.
-- [Energy capture](docs/energy.md): measuring a target's current and energy on the Pro.
-- [The verge command](docs/command.md): every command, and the doc for each.
+- [Install Verge](docs/getting-started.md): put it on a probe, and go back.
+- [Load and debug a program](docs/load-and-debug.md)
+- [See your printouts](docs/printouts.md)
+- [Measure your board's current](docs/measure-current.md)
+- [Scripts and many probes](docs/scripts.md)
+- [Debug over cJTAG](docs/debug-over-cjtag.md)
+- [Something wrong? Get help](docs/help.md)
+- To look up: [the verge command](docs/command.md), [the desktop app](docs/desktop-app.md) and [energy
+  readings in detail](docs/energy.md)
 
 This README is for building verge and making its releases.
 

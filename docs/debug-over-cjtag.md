@@ -63,8 +63,8 @@ other chip. If you do, [tell us how it went](https://github.com/Escapement-Proje
 
 ## Going further
 
-- [Wires and
-  clocks](https://github.com/Escapement-Project/mculink-verge/blob/HEAD/docs/wires.md#cjtag) has the
+- [Speeds and
+  limits](https://github.com/Escapement-Project/mculink-verge/blob/HEAD/docs/wires.md#cjtag) has the
   cJTAG formats Verge offers and how fast each one is.
 - [cJTAG targets](https://github.com/Escapement-Project/mculink-verge/blob/HEAD/docs/cjtag-targets.md)
   and [Host
