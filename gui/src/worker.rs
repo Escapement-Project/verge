@@ -294,6 +294,7 @@ pub fn arm_error(error: &ArmError) -> String {
             " Tick \"of any build\" to take every probe running Verge, or untick Verge."
         }
         ArmError::NotForBoard { .. } => " Pick a Verge image built for it, or NXP's firmware.",
+        ArmError::Foreign => " A batch installs only those.",
         ArmError::Image(_) => "",
     };
     format!("{}{advice}", crate::app::sentence(&error.to_string()))

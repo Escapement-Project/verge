@@ -14,6 +14,9 @@ compatibility.
 
 ### Changed
 
+- `--file`, and a file picked in verge-gui, has to be Verge or NXP's firmware. A program for your own
+  chip used to replace the probe's firmware. `--force`, or "Flash anyway" in verge-gui, installs
+  another firmware for the probe.
 - Messages name the ISP jumper: J3 on the standalone MCU-Link, J4 on the MCU-Link Pro.
 
 ### Fixed

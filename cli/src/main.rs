@@ -310,7 +310,8 @@ struct UpdateArgs {
     /// Flash without asking first.
     #[arg(short, long)]
     yes: bool,
-    /// Install a release even when the probe runs the same or a newer build.
+    /// Install a release even when the probe runs the same or a newer build, or a file that is
+    /// neither Verge nor NXP's firmware.
     #[arg(long)]
     force: bool,
 }
@@ -395,6 +396,9 @@ struct FlashArgs {
     /// Flash without asking first.
     #[arg(short, long)]
     yes: bool,
+    /// Flash a file that is neither Verge nor NXP's firmware.
+    #[arg(long)]
+    force: bool,
 }
 
 /// A log line as verge prints it: the level, then the message and its fields. The spans around it
@@ -930,6 +934,9 @@ fn load_error(error: LoadError, repo: &Repo) -> anyhow::Error {
         error @ LoadError::Newer { .. } => {
             anyhow::anyhow!("{error}. Pass --force to install the release anyway")
         }
+        error @ LoadError::Foreign { .. } => {
+            anyhow::anyhow!("{error}. If it is another firmware for the probe itself, pass --force")
+        }
         error @ LoadError::NoStock { .. } => anyhow::anyhow!("{error} with --stock DIR"),
         error @ LoadError::OtherBoard { .. } => anyhow::anyhow!("{error} with --stock"),
         error @ LoadError::NotForBoard { .. } => anyhow::anyhow!(
@@ -970,15 +977,6 @@ fn download_question(yes: bool) -> impl FnOnce(&str) -> Result<()> {
 /// where it is not the default, so that the command finds the same release, and its kept copy.
 fn again<H: Http>(source: &Source, version: &ImageVersion, github: &GitHub<H>) -> String {
     source::flash_command_in(&source.to_core(), version, github.repo())
-}
-
-/// The boards a Verge image is built for, as a sentence. `None` for NXP's own image, which goes
-/// on any board.
-fn built_for(image: &Image, version: &ImageVersion) -> Result<Option<String>> {
-    if version.is_stock() {
-        return Ok(None);
-    }
-    Ok(Some(format!("The image {}.", board::image_is_for(image)?)))
 }
 
 /// Says how a flashed unit came back. One that came back in ISP mode does not run the image yet:
@@ -1139,7 +1137,7 @@ fn update_unit<B: Bus, H: Http>(
         lead.push(unknown.to_owned());
     }
     if (path == Path::FlashNow || unknown.is_some())
-        && let Some(built_for) = built_for(image, &loaded.version)?
+        && let Some(built_for) = source::built_for(image, &loaded.version)?
     {
         lead.push(built_for);
     }
@@ -1266,7 +1264,7 @@ fn flash<B: Bus, H: Http>(
         &args.source,
         github,
         None,
-        true,
+        args.force,
         download_question(args.yes),
     )?;
     if cancel.is_cancelled() {
@@ -1276,7 +1274,7 @@ fn flash<B: Bus, H: Http>(
     log_image(image);
     let location = rom.location.as_deref().unwrap_or("?");
     let mut lead = vec![ISP_IDENTITY_WARNING.to_owned()];
-    lead.extend(built_for(image, &loaded.version)?);
+    lead.extend(source::built_for(image, &loaded.version)?);
     if args.yes {
         tracing::warn!("{} Flashing it, as --yes says.", lead.join(" "));
     }
@@ -1559,7 +1557,7 @@ fn arm_refusal(error: &ArmError) -> anyhow::Error {
         ArmError::NotForBoard { .. } => anyhow::anyhow!(
             "{error}. Pick a Verge image built for it, or NXP's firmware with --stock"
         ),
-        ArmError::Image(_) => anyhow::anyhow!("{error}"),
+        ArmError::Foreign | ArmError::Image(_) => anyhow::anyhow!("{error}"),
     }
 }
 
@@ -1969,7 +1967,9 @@ fn inspect(file: &FsPath) -> Result<()> {
                 "  is NXP's firmware V{version}, by its name: it goes on any board NXP's firmware supports"
             )
         }
-        Ok(None) => outputln!("  {}", board::image_is_for(&image)?),
+        Ok(None) => outputln!(
+            "  declares no boards, so it is no Verge image: verge puts it on a probe only with --force"
+        ),
         Err(_) => {}
     }
     match image.check_for_mculink() {

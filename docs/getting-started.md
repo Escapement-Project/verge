@@ -120,7 +120,7 @@ verge update --stock
 
 verge takes the newest `MCU-LINK_CMSIS-DAP_V*.s19` it finds in your LinkServer install: under `/opt`
 or `/usr/local` on Linux, `/Applications` on macOS and `C:\NXP` on Windows. `--stock DIR` looks in a
-directory you name instead, and `--file` takes any image file.
+directory you name instead, and `--file` takes an image file.
 
 ## Where next
 

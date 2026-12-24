@@ -45,9 +45,13 @@ verge update --file IMAGE       # an ELF or S-record file
 verge update --stock            # NXP's firmware, from LinkServer
 ```
 
-`--file` takes any image file, such as your own build. A release tag works with or without its `v`.
-`update` refuses a release the probe already runs, or one older than it. `--force` installs it
-anyway.
+`--file` takes a Verge build, or one of LinkServer's files. The image goes into the probe itself. To
+load a program onto your own chip, use a debugger, such as probe-rs, through the probe. verge refuses
+a file that is neither Verge nor NXP's firmware. If it is another firmware for the probe, `--force`
+installs it.
+
+A release tag works with or without its `v`. `update` refuses a release the probe already runs, or
+one older than it. `--force` installs that too.
 
 verge asks before it downloads a release, showing the repository, the tag and the size, and again
 before it flashes. `--yes` answers both. Without `--yes`, a download needs a terminal to ask at. A
@@ -65,10 +69,9 @@ and lists each probe's board.
 
 A Verge image says which boards it runs on, in a [board
 declaration](https://github.com/Escapement-Project/mculink-verge/blob/HEAD/README.md#the-board-declaration)
-inside the image. An image without one runs only on the standalone MCU-Link. verge checks releases
-and local files against the probe's board. It refuses a board the image does not declare, and a
-board it does not know, such as an MCU-Link MR. NXP's firmware goes on any board NXP's firmware
-supports.
+inside the image, which is also how verge knows a file is Verge. verge checks releases and local
+files against the probe's board. It refuses a board the image does not declare, and a board it does
+not know, such as an MCU-Link MR. NXP's firmware goes on any board NXP's firmware supports.
 
 verge knows LinkServer's files by their names. `--file` with an `MCU-LINK_CMSIS-DAP_V*.s19` file
 installs NXP's firmware, which goes on any board, as `--stock` does. An `MCU-MINI_` file is the
@@ -122,7 +125,7 @@ verge isp info    # report the bootloader's version
 `reset` and `info` write nothing.
 
 `flash` takes the same image options as `update`, `--release`, `--file` and `--stock`, and asks the
-same questions.
+same questions. It takes `--force` for a file, as `update` does.
 
 Every LPC55S69 bootloader has the same USB identity, so verge cannot tell an MCU-Link in ISP mode
 from another LPC55S69 board. It says so before it flashes a probe that was already in ISP mode. By

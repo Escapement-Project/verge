@@ -241,7 +241,7 @@ impl VergeApp {
             let field = match error {
                 ArmError::OursUndated => Field::Takes,
                 ArmError::NotForBoard { .. } => Field::Board,
-                ArmError::Image(_) => Field::Image,
+                ArmError::Foreign | ArmError::Image(_) => Field::Image,
             };
             (field, arm_error(error))
         };
