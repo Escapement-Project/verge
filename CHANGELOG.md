@@ -7,6 +7,12 @@ compatibility.
 
 ## [Unreleased]
 
+### Fixed
+
+- When a capture is cut short, as when the probe is unplugged, the DIO pins' levels over its last
+  samples are marked unknown. They used to read as known, though the last edges may not have
+  arrived. This covers recordings, exports, and captures written straight to CSV or a sigrok session.
+
 ## [0.3.0] - 2026-12-23
 
 cJTAG needs the Verge firmware v0.3.0. The rest works with v0.2.1 too.
