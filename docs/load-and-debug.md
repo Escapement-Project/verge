@@ -13,7 +13,10 @@ Many boards have a small 10-pin debug connector, with pins 1.27 mm apart. If you
 ribbon cable is all you need. It goes from J6 on the small probe, or J7 on the Pro, to that
 connector, with pin 1 to pin 1.
 
-If yours doesn't, wire these pins by hand:
+If yours doesn't, wire it by hand. Ordinary jumper wires don't fit the probe's connector, because
+its pins are 1.27 mm apart too. Get a small adapter board that brings the 10 pins out to a normal
+2.54 mm header, often sold as a Cortex debug or SWD breakout. The ribbon cable goes into the
+adapter, and jumper wires go from there to your board:
 
 | Pin on the probe | Connect it to |
 | --- | --- |
@@ -23,8 +26,8 @@ If yours doesn't, wire these pins by hand:
 | 4 | SWCLK |
 | 10 | reset, which you can leave out |
 
-Leave pin 7 unconnected. The drawings of [the small
-probe](https://escapement-project.github.io/verge/docs/pins-and-jumpers/#mcu-link-J6) and [the
+The probe works with boards that run at 1.2 to 5 V. Leave pin 7 unconnected. The drawings of [the
+small probe](https://escapement-project.github.io/verge/docs/pins-and-jumpers/#mcu-link-J6) and [the
 Pro](https://escapement-project.github.io/verge/docs/pins-and-jumpers/#pro-J7) show where each pin
 is.
 
@@ -88,7 +91,8 @@ Don't use `verge update` for this. It installs firmware on the probe itself, not
 
 ## Debug in VS Code
 
-Install the extension called
+If you already use the Cortex-Debug extension with OpenOCD, you can keep it: [Other
+debuggers](#other-debuggers) has the line to change. Otherwise, install the extension called
 [probe-rs](https://marketplace.visualstudio.com/items?itemName=probe-rs.probe-rs-debugger), then put
 this in `.vscode/launch.json`, with your chip and the path to your program:
 
@@ -124,8 +128,16 @@ Leave that running, and in GDB connect with `target remote :1337`.
 
 Verge speaks CMSIS-DAP, the same standard NXP's firmware uses. Any debugger that works with CMSIS-DAP
 probes works with it, such as OpenOCD, pyOCD, Keil MDK and IAR Embedded Workbench. Set it up as you
-would for any other CMSIS-DAP probe. In OpenOCD that's `interface/cmsis-dap.cfg`, and pyOCD finds the
-probe by itself.
+would for any other CMSIS-DAP probe:
+
+- **OpenOCD** needs `interface/cmsis-dap.cfg`. With Cortex-Debug in VS Code, that's the first entry
+  in `configFiles`, before the one for your chip.
+- **pyOCD** finds the probe by itself.
+- **PlatformIO** needs `upload_protocol = cmsis-dap` and `debug_tool = cmsis-dap` in
+  `platformio.ini`.
+- **The Arduino IDE** depends on the package for your board. For an STM32, choose the upload method
+  OpenOCD DapLink (SWD), which the STM32 package has from version 2.9.0. For a Raspberry Pi Pico,
+  the Earle Philhower package calls it Picoprobe/Debugprobe (CMSIS-DAP).
 
 Tools that only work with a J-Link won't work with Verge.
 
@@ -137,4 +149,5 @@ Tools that only work with a J-Link won't work with Verge.
   Connect pin 10 to the chip's reset and add `--connect-under-reset`.
 - Close anything else that's using the probe, such as another debugger or an editor.
 
-Still stuck? [Something wrong? Get help](help.md) goes further.
+Still stuck? [Ask us](help.md#ask-us). If it's the probe that doesn't show up, and not your chip,
+[Something wrong? Get help](help.md) goes through that.
