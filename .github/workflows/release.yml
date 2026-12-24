@@ -7,11 +7,11 @@
 #   verge-<tag>-<platform>.<ext>.minisig         minisign's signature; its trusted comment names
 #                                                the file and the tag
 #
-# Platforms: x86_64-linux (built on the oldest Ubuntu runner, so the binaries need no newer glibc
-# than it has), x86_64-windows, and universal-macos (arm64 and x86_64 joined by lipo). The Linux
-# archive adds verge-gui's desktop entry and icons under share/; the Windows build embeds the icon
-# and manifest itself (gui/build.rs); the macOS archive holds verge-gui as Verge.app, signed ad hoc
-# and not notarized.
+# Platforms: x86_64-linux and aarch64-linux (built on the oldest Ubuntu runner, so the binaries need
+# no newer glibc than it has), x86_64-windows, and universal-macos (arm64 and x86_64 joined by lipo).
+# The Linux archives add the udev rules, and verge-gui's desktop entry and icons under share/; the
+# Windows build embeds the icon and manifest itself (gui/build.rs); the macOS archive holds verge-gui
+# as Verge.app, signed ad hoc and not notarized.
 #
 # The same split as the firmware's release workflow, with the same key: `build` has no secret,
 # `sign` runs only minisign in the `release` environment, which holds the key and waits for a
@@ -38,6 +38,10 @@ jobs:
           - platform: x86_64-linux
             runner: ubuntu-22.04
             targets: x86_64-unknown-linux-gnu
+            tools: verge verge-gui
+          - platform: aarch64-linux
+            runner: ubuntu-22.04-arm
+            targets: aarch64-unknown-linux-gnu
             tools: verge verge-gui
           - platform: x86_64-windows
             runner: windows-latest
@@ -116,8 +120,9 @@ jobs:
             x86_64-windows)
               for tool in ${{ matrix.tools }}; do cp "target/$1/release/$tool.exe" "pkg/$stem/"; done
               ;;
-            x86_64-linux)
+            *-linux)
               for tool in ${{ matrix.tools }}; do cp "target/$1/release/$tool" "pkg/$stem/"; done
+              cp cli/package/linux/69-mculink-update.rules "pkg/$stem/"
               # verge-gui's desktop entry and icons, laid out to copy under ~/.local/share.
               id=io.github.escapement_project.Verge
               install -Dm644 "gui/package/linux/$id.desktop" "pkg/$stem/share/applications/$id.desktop"
