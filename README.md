@@ -49,8 +49,9 @@ change. [RELEASING.md](RELEASING.md) says how a release is made.
 
 ## Licence
 
-Apache-2.0, in `LICENSE`. The GUI's fonts are under the SIL Open Font License, and its About window
-shows their licence texts.
+Apache-2.0, in `LICENSE`. The app's fonts are under the SIL Open Font License, and its About window
+shows their licence texts. Each release archive also has `THIRD-PARTY-LICENSES.html`, with the
+licences of the libraries inside the programs.
 
 Verge's icon in `gui/icons/` is one of the Escapement Project's marks, under CC BY 4.0 in
 `gui/icons/CC-BY-4.0.txt`. Credit the Escapement Project. Use the marks to refer to the project or

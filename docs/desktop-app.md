@@ -49,8 +49,9 @@ Works while a debugger uses the probe. A probe that Bench can't use is greyed ou
 The small probe has the DIO pins here. The Pro also has the supply for your board, and the current
 measurement. A Pro without its measuring circuit has only the pins and the supply.
 
-**Supply** shows two things: whether the supply was told to be on, and the voltage the Pro measures.
-Switching it off during a capture asks first.
+**Supply** shows two things: whether the supply was told to be on, and the voltage the Pro measures,
+if it has the measuring circuit. Switching it off during a capture asks first. **Calibration** shows
+the points each current range was calibrated at.
 
 **DIO** shows each pin's direction and level. Before you make a pin an output, check that your board
 isn't driving it. [`verge dio`](command.md#dio) says how the pins differ between the two probes.
@@ -65,8 +66,8 @@ can cut the power through J9 for about 0.2 s, so it asks first. [Auto range and 
 range](energy.md#the-two-current-ranges) choose how it uses the Pro's two current ranges.
 
 If another program already runs a capture, Record running capture joins it at that program's rate.
-The app stops only a capture it started. If a capture seems to be left running, join it that way and
-stop it, or run `verge energy stop`.
+Stopping that recording leaves the capture running, because the app stops only a capture it started.
+To end one that was left behind, run `verge energy stop`.
 
 A recording includes the four DIO pins, unless a jumper on J15 turned them off. On a small probe,
 and on a Pro without the measuring circuit, it has the pins alone.

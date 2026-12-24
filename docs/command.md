@@ -219,8 +219,8 @@ In ISP mode, every board with this chip, the LPC55S69, looks the same over USB. 
 - `update` and `batch` wait while another probe is in ISP mode.
 - `enter` takes a Pro only with `--stock`, for NXP's firmware. To put Verge on a Pro, use
   `verge update`, which checks the board first.
-- An MCU-Link mini in ISP mode stops `flash`, even with `--port`. verge doesn't work with the mini,
-  so unplug it.
+- An MCU-Link mini in ISP mode stops `flash`, even with `--port`. It stops `reset` and `info` too,
+  unless `--port` picks the other probe. verge doesn't work with the mini, so unplug it.
 
 ## `restart`
 
@@ -380,8 +380,9 @@ file where there is one. The signature also covers the file's name and the relea
 image can't pass for a new release.
 
 Downloads are kept in `~/.cache/verge` on Linux, `~/Library/Caches/verge` on a Mac and
-`%LOCALAPPDATA%\verge` on Windows, and checked again each time. You can delete that folder whenever
-you like. verge still needs GitHub to look a release up, even when it has the file.
+`%LOCALAPPDATA%\verge` on Windows, and checked again each time. A copy that fails the check is
+deleted, and verge asks before it downloads another. You can delete that folder whenever you like.
+verge still needs GitHub to look a release up, even when it has the file.
 
 `--repo` can name a repository of your own. A release there needs three files: one `.s19` image, its
 checksum as `.s19.sha256` in `sha256sum`'s format, and its
