@@ -137,3 +137,11 @@ A change that a user of verge or verge-gui would notice adds an entry under Unre
 [CHANGELOG.md](CHANGELOG.md), in the same commit. The entry goes under Added, Changed, Deprecated,
 Removed, Fixed or Security, as [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) sorts them.
 It says what changed for them; the commit says how.
+
+## Not done yet
+
+- Variant releases. A release carries one image, so a firmware build with a variant suffix, such as
+  the `+armwire` reference build, cannot be published beside the build without one.
+- Jumper-free entry into ISP from the J-Link firmware that LinkServer ships for the MCU-Link.
+- NXP's firmware V2.x, which speaks HID only. Its USB product string has not been recorded from a
+  real probe. The simulator's is a guess, and so is the version the tool reads from it.
