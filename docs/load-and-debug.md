@@ -122,10 +122,10 @@ Leave that running, and in GDB connect with `target remote :1337`.
 
 ## Other debuggers
 
-Verge speaks CMSIS-DAP, the same standard NXP's firmware uses, so a debugger that works with
-CMSIS-DAP probes should work with it. We've only debugged through probe-rs, though. OpenOCD and
-pyOCD both find the probe, but we haven't loaded a program with either. If you use one of them, or
-another, [tell us how it went](https://github.com/Escapement-Project/verge/issues).
+Verge speaks CMSIS-DAP, the same standard NXP's firmware uses. Any debugger that works with CMSIS-DAP
+probes works with it, such as OpenOCD, pyOCD, Keil MDK and IAR Embedded Workbench. Set it up as you
+would for any other CMSIS-DAP probe. In OpenOCD that's `interface/cmsis-dap.cfg`, and pyOCD finds the
+probe by itself.
 
 Tools that only work with a J-Link won't work with Verge.
 
