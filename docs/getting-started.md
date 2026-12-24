@@ -1,56 +1,88 @@
-# Getting started
+# Install Verge
 
-Verge is open CMSIS-DAP firmware for NXP's MCU-Link and MCU-Link Pro debug probes. It runs on the
-standalone boards. It does not run on an MCU-Link built into an evaluation board.
+Verge replaces the firmware NXP puts on the MCU-Link and MCU-Link Pro. You install it with verge, a small program
+for your computer. It comes as a command and as a desktop app, and either one will do.
 
-You install it with verge, a command-line tool. verge also updates Verge, puts NXP's firmware back,
-and drives the DIO pins of both probes. On a Pro it also switches the target supply and measures
-energy. Its desktop app, verge-gui, does the same in a window.
+**You can't lose the probe this way.** The part of its chip that accepts new firmware can't be overwritten, so if an
+update goes wrong you can always start again, at worst by fitting a jumper. And if you'd rather have NXP's firmware
+after all, you can [put it back](#go-back-to-nxps-firmware).
 
-## What you need
+It works on the two probes NXP sells on their own. If your MCU-Link is part of an evaluation board, Verge won't run
+on it.
 
-- A standalone MCU-Link or MCU-Link Pro, and a USB cable.
-- verge, for Linux, Windows or macOS.
-- NXP's LinkServer, installed, if you want to put NXP's firmware back later. verge takes NXP's image
-  from it. The tool never downloads NXP's firmware, and the project does not distribute it.
+## Download verge
 
-## Install verge
+Get the archive for your computer from [verge's latest
+release](https://github.com/Escapement-Project/verge/releases/latest) and unpack it wherever you like:
 
-Each verge release has one archive per system:
+| Your computer | The file to get |
+| --- | --- |
+| Windows | the one ending in `x86_64-windows.zip` |
+| Mac | the one ending in `universal-macos.tar.gz` |
+| Linux PC | the one ending in `x86_64-linux.tar.gz` |
+| Raspberry Pi, or another 64-bit ARM Linux | the one ending in `aarch64-linux.tar.gz` |
 
-- Linux on x86_64, with glibc 2.35 or newer;
-- Linux on 64-bit ARM, such as a Raspberry Pi with a 64-bit system, with glibc 2.35 or newer;
-- Windows on x86_64;
-- macOS, one program for both Apple silicon and Intel.
+There's nothing to install: `verge` is the command and `verge-gui` is the app (`Verge.app` on a Mac). On Linux, you
+also need to [give yourself permission to use the probe](#usb-permissions-on-linux), once. On a Mac, the app is
+[blocked the first time you open it](#the-app-on-a-mac).
 
-Each archive holds both programs: `verge`, and the desktop app `verge-gui` (`Verge.app` on macOS).
-Each also holds `LICENSE` and `THIRD-PARTY-LICENSES.html`, the licence of every crate inside.
-Beside each archive are a `.sha256` checksum and a minisign signature, made with the same key that
-signs the firmware. To check an archive before you unpack it:
+## Put it on the probe
 
-```
-minisign -V -m verge-v0.4.0-x86_64-linux.tar.gz \
-    -P RWRMeVBkfEs9OaKwx3TuHvAtEsmPjKFgKkqGmHxmqqPm/Lj5Uup2/eQX
-```
-
-To build verge from source instead, see [Building](../README.md#building) in its README.
-
-### The desktop app on Linux
-
-The Linux archive's `share` folder holds the app's menu entry and icons. Put `verge-gui` on your
-`PATH`, then copy them into your home folder from inside the unpacked archive:
+Plug the probe in, and close any debugger that's using it. In the app, pick the probe, press Install and then
+Confirm. Or, in a terminal, first see what verge finds:
 
 ```
-cp -r share/. ~/.local/share/
+verge list
 ```
 
-Your desktop's app menu then lists Verge.
+```text
+1-1      QK7RM2VTX8D41  NXP's firmware V3.172
+         board          standalone MCU-Link
+```
 
-### The desktop app on macOS
+Below that it says how the probe can be updated. This only looks, so nothing on the probe changes. When you're ready:
 
-Apple hasn't notarized `Verge.app`, so macOS blocks it the first time you open it. To allow it, open
-System Settings, then Privacy & Security, and choose Open Anyway beside the message about Verge.
-After that it opens like any other app. Move it to Applications first if you want it there.
+```
+verge update
+```
+
+verge downloads the latest Verge, checks that it's really ours, and asks before it writes anything. Leave the probe
+plugged in until it's done.
+
+If the probe runs NXP firmware older than V3.122, verge asks you to fit a jumper first and tells you which one. You
+can see where it is on the drawing of [the small
+probe](https://escapement-project.github.io/verge/docs/pins-and-jumpers/#mcu-link-J3) or [the
+Pro](https://escapement-project.github.io/verge/docs/pins-and-jumpers/#pro-J4).
+
+## Check that it worked
+
+Run `verge list` again, and the probe shows up as running Verge. Your debugger should find it as it did before, because
+Verge looks like the same kind of probe to your computer.
+
+One thing does change: the probe gets a new serial number, which starts with `EV`. If a script or a debugger
+setting picks the probe by its old number, give it the new one from `verge list`.
+
+## Go back to NXP's firmware
+
+We don't hand out NXP's firmware, so verge takes it from [LinkServer](https://www.nxp.com/linkserver), NXP's own
+software for these probes. You don't need it until you want to go back. Install it, then run:
+
+```
+verge update --stock
+```
+
+Afterwards `verge list` shows NXP's firmware again. The serial number changes with it, so anything that picks the probe
+by its number needs the new one.
+
+If you're done with verge as well, delete the folder you unpacked. On Linux, also delete the permissions file you
+copied.
+
+## If something goes wrong
+
+Run `verge list` first. It says what state the probe is in and what to do next. If that doesn't get you there, [Updating
+and recovery](updating.md) goes through each case.
+
+## The details
 
 ### USB permissions on Linux
 
@@ -80,65 +112,30 @@ sudo udevadm trigger
 
 It counts from that user's next login, or once the runner has restarted.
 
-## See what is attached
+### The app on a Mac
+
+Apple hasn't notarized `Verge.app`, so macOS blocks it the first time. Open System Settings, then Privacy & Security,
+and choose Open Anyway beside the message about Verge. After that it opens like any other app. If you want it in
+Applications, move it there first.
+
+### The app in your Linux menu
+
+To have Verge in your desktop's app menu, put `verge-gui` on your `PATH` and copy the menu entry and icons from the
+unpacked archive:
 
 ```
-verge list
+cp -r share/. ~/.local/share/
 ```
 
-`verge list` lists every MCU-Link attached: its USB port and serial number, the firmware it runs,
-its board, and how verge can update it. `verge` on its own does the same. `-v` adds what the
-firmware says about itself. Nothing changes on the probe.
+The Linux programs need glibc 2.35 or newer.
 
-## Put Verge on the probe
+### Check the download yourself
 
-```
-verge update
-```
-
-`update` installs the latest Verge release on the probe. It checks the release's signature and
-checksum before it writes anything. It asks before it downloads, showing the repository, the tag and
-the size, and asks again before it flashes. `--yes` answers both questions for you.
-
-A probe running NXP's firmware from V3.122 on updates without a jumper. So does a probe already
-running Verge. Older NXP firmware needs the ISP jumper, fitted before you plug the probe in: J3 on the
-standalone MCU-Link, J4 on the MCU-Link Pro. verge tells you which case you have, and [Updating and
-recovery](updating.md) covers each one.
-
-With more than one probe attached, name the one you mean with its serial number:
+verge checks the firmware for you. If you also want to check verge itself, each archive has a `.sha256` file and a
+[minisign](https://jedisct1.github.io/minisign/) signature beside it. With the name of your archive in place of this
+one:
 
 ```
-verge --serial EV3E7A91C2 update
+minisign -V -m verge-v0.4.0-x86_64-linux.tar.gz \
+    -P RWRMeVBkfEs9OaKwx3TuHvAtEsmPjKFgKkqGmHxmqqPm/Lj5Uup2/eQX
 ```
-
-At a terminal, verge asks which one instead.
-
-## Check it
-
-Run `verge list` again. The probe lists as running Verge, with its build, such as `Verge, build
-v0.3.0`.
-
-Any CMSIS-DAP host can use the probe. Verge keeps the USB vendor and product IDs NXP's firmware
-uses, `0x1FC9:0x0143`, so a tool that knows the MCU-Link finds it. [Probes and
-jumpers](https://github.com/Escapement-Project/mculink-verge/blob/HEAD/docs/probes.md#how-the-probe-shows-up)
-says how it shows up in a listing. [Wires and
-clocks](https://github.com/Escapement-Project/mculink-verge/blob/HEAD/docs/wires.md) says which
-wires and clocks it offers.
-
-## Put NXP's firmware back
-
-```
-verge update --stock
-```
-
-verge takes the newest `MCU-LINK_CMSIS-DAP_V*.s19` it finds in your LinkServer install: under `/opt`
-or `/usr/local` on Linux, `/Applications` on macOS and `C:\NXP` on Windows. `--stock DIR` looks in a
-directory you name instead, and `--file` takes an image file.
-
-## Where next
-
-- [The verge command](command.md): every command, and the doc for each.
-- [The desktop app](desktop-app.md): updates and the bench, in a window.
-- [Probes and
-  jumpers](https://github.com/Escapement-Project/mculink-verge/blob/HEAD/docs/probes.md): what each
-  probe has, and what each jumper turns off.

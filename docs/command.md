@@ -38,7 +38,7 @@ that run gives.
 
 | command | what it does | more |
 | --- | --- | --- |
-| `list` | lists every attached MCU-Link: its USB port and serial number, its firmware and board, and how it can update. The default when you give no command | [See what is attached](getting-started.md#see-what-is-attached) |
+| `list` | lists every attached MCU-Link: its USB port and serial number, its firmware and board, and how it can update. The default when you give no command | [See what is attached](getting-started.md#put-it-on-the-probe) |
 | `update` | installs a firmware on a probe, the best way its state allows | [Updating and recovery](updating.md) |
 | `batch` | updates probes one after another as you plug them in | [Updating many probes](updating.md#updating-many-probes) |
 | `isp` | works with a probe's ROM bootloader: `enter`, `flash`, `reset` and `info` | [ISP mode](updating.md#isp-mode) |
