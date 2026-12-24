@@ -29,7 +29,7 @@ Beside each archive are a `.sha256` checksum and a minisign signature, made with
 signs the firmware. To check an archive before you unpack it:
 
 ```
-minisign -V -m verge-v0.3.0-x86_64-linux.tar.gz \
+minisign -V -m verge-v0.4.0-x86_64-linux.tar.gz \
     -P RWRMeVBkfEs9OaKwx3TuHvAtEsmPjKFgKkqGmHxmqqPm/Lj5Uup2/eQX
 ```
 
