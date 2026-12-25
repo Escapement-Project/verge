@@ -184,10 +184,13 @@ it or the batch ends.
 A probe that needs [the ISP jumper](help.md#update-with-the-jumper) is skipped, and the batch says
 so. Unplug it, fit the jumper and plug it in again, into any port. The batch flashes it, then asks
 you to unplug it, take the jumper off and plug it in again at the same port. Once it's unplugged,
-other probes get their turn. It's done when it's back and running the new firmware.
+other probes get their turn. It's done when it's back and running the new firmware. Don't put a
+probe that already runs the new firmware on that port first: the batch would take it for the one it
+flashed.
 
 A probe in ISP mode that the batch didn't ask for is refused, because in ISP mode any board with the
-same chip looks alike. `--take isp` takes those too.
+same chip looks alike. `--take isp` takes those too. With it, a probe you plug in again with its
+jumper still on is flashed again and counted as another one.
 
 If a probe doesn't come back after its update, the batch carries on. Should it turn up later with
 its old firmware, it gets one more try.
@@ -201,7 +204,7 @@ its next safe point, and a third quits at once. If it can't write the record, it
 current update and stops.
 
 The batch exits with status 1 if it leaves a probe that was skipped or failed, or whose jumper still
-has to come off, and names each one.
+has to come off, and names each one. Probes whose turn hadn't come when it stopped don't count.
 
 ### The record
 
@@ -222,7 +225,8 @@ their jumper at once, or with `--take isp`, `serial_before` is null and `firmwar
 was in ISP mode.
 
 A file named `.csv` is a list to open in a spreadsheet: a header, then one line for each probe that
-was updated or up to date already, with the same columns. Its serial is under `serial_after`.
+was updated or up to date already, with the same columns. Its serial is under `serial_after`. A probe
+that gets another version later gets another line.
 
 ## `isp`
 
