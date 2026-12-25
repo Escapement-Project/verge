@@ -1185,6 +1185,48 @@ mod tests {
         });
     }
 
+    /// Looking at USB would hold up the reader of a recording. A probe that arrives meanwhile is
+    /// found once it has ended.
+    #[test]
+    fn nothing_looks_at_usb_while_a_recording_runs() {
+        use crate::bench_worker::Command;
+        use escapement_verge_probe::sim::{SimBus, http::SimHttp};
+
+        let dir = tempfile::tempdir().unwrap();
+        let bus = SimBus::scenario("ours-pro-powered").unwrap().paced(1.0);
+        let repo: escapement_verge_probe::release::Repo = "example/firmware".parse().unwrap();
+        let github = GitHub::new(SimHttp::new(repo.clone()), repo, None);
+        let mut worker = Worker::spawn(bus.clone(), github, || {});
+        worker.send(Request::Detect);
+        let units = next(&mut worker, |event| match event {
+            Event::Units(units) => units.ok(),
+            _ => None,
+        });
+        worker.send(Request::Bench(Command::Connect(Box::new(units[0].clone()))));
+        worker.send(Request::Bench(Command::Start {
+            rate: 1000,
+            ranges: Default::default(),
+            path: dir.path().join("busy.tickwave"),
+        }));
+        next(&mut worker, |event| match event {
+            Event::Bench(status) => status.recording.then_some(()),
+            _ => None,
+        });
+        bus.add_stock("3.172");
+        let end = Instant::now() + LOOK + SETTLE + LOOK;
+        while Instant::now() < end {
+            let event = worker.try_recv();
+            assert!(!matches!(event, Some(Event::Changed(_))));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        worker.send(Request::Bench(Command::Stop));
+        let now = next(&mut worker, |event| match event {
+            Event::Changed(units) => Some(units),
+            _ => None,
+        });
+        assert_eq!(now.len(), 2);
+    }
+
     /// A reset leaves the unit in ISP mode unless it left it: cancelled while it restarts, or gone
     /// and not back. An entry cancelled once the unit is in ISP mode says so, with the way out.
     #[test]
