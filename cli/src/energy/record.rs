@@ -133,16 +133,16 @@ pub fn record<B: Bus, L: AuxLink>(
     let began = reader
         .start_energy(&asked)
         .map_err(|error| reader_error(reader, name, error))?;
-    match began {
-        // Only a capture that failed is replaced: a running one is joined.
-        Began::Started {
-            replaced: Some(total),
-            ..
-        } => say(&format!(
+    // Only a capture that failed is replaced: a running one is joined.
+    if let Began::Started {
+        replaced: Some(total),
+        ..
+    } = began
+    {
+        say(&format!(
             "{name}: {}. A new capture replaces it.",
             super::describe_total(name, total)?
-        )),
-        _ => {}
+        ));
     }
     let created = if options.format == Format::Csv && is_stdout(&options.out) {
         stdout_file()

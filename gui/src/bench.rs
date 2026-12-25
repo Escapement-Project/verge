@@ -326,7 +326,7 @@ impl Whole {
         Some(())
     }
     fn mean(&self) -> Option<f64> {
-        (self.measured > 0.0).then(|| self.coulombs / self.measured)
+        (self.measured > 0.0).then_some(self.coulombs / self.measured)
     }
 }
 
@@ -3014,8 +3014,11 @@ const READINGS: [(&str, Value); 9] = [
     }),
 ];
 
-/// How the board sleeps and wakes: a name, and the figure.
-const RHYTHM: [(&str, fn(&Cycle) -> String); 7] = [
+/// A figure's name, and what gives it.
+type Named<T> = (&'static str, fn(&T) -> String);
+
+/// How the board sleeps and wakes.
+const RHYTHM: [Named<Cycle>; 7] = [
     ("Asleep", |c| si(c.asleep_amps, "A")),
     ("Awake", |c| si(c.awake_amps(), "A")),
     ("Wake-ups", |c| c.wake_ups.to_string()),
