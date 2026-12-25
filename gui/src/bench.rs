@@ -13,6 +13,7 @@ use crate::worker::{Backend, Request};
 use egui::{CornerRadius, Frame, Margin, ScrollArea, Stroke, Ui, vec2};
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{Pending, motion, picker};
+use escapement_tickwave_egui::view::spans::ChannelPlace;
 use escapement_tickwave_egui::view::{
     Answer, ChannelStatistics, MarkerCursor, Recording, Statistics,
 };
@@ -328,6 +329,9 @@ pub struct Bench {
     /// The range that read an interval of the open recording, for the last one asked.
     read_on: Option<(Range<i64>, Option<ReadOn>)>,
     waking: Option<Waking>,
+    /// The losses of DIO changes in the open recording, and what the line under the graph says
+    /// of them.
+    dio_lost: Option<(u64, String)>,
     /// Figures kept to compare with, whichever recording is open since.
     compared: Option<Figures>,
     /// The battery whose life the panel works out, in mAh.
@@ -382,6 +386,7 @@ impl Bench {
             edges: Vec::new(),
             read_on: None,
             waking: None,
+            dio_lost: None,
             compared: None,
             battery: 220.0,
         }
@@ -578,6 +583,7 @@ impl Bench {
         self.edges.clear();
         self.read_on = None;
         self.waking = None;
+        self.dio_lost = None;
         self.state = following(0);
     }
     fn open(&mut self, path: PathBuf) {
@@ -2277,16 +2283,8 @@ impl Bench {
             );
         }
         if dio_losses > 0 {
-            ui.label(
-                text(
-                    Role::Body,
-                    format!(
-                        "{dio_losses} DIO edge-loss {} in this recording",
-                        if dio_losses == 1 { "report" } else { "reports" }
-                    ),
-                )
-                .color(face.attention_ink),
-            );
+            let words = self.dio_loss_words(&viewer, dio_losses, &lanes);
+            ui.label(text(Role::Body, words).color(face.attention_ink));
         }
         ui.add_space(space::S);
         self.files(ui);
@@ -2298,7 +2296,7 @@ impl Bench {
         }
     }
 
-    /// Pairs lost, and DIO edge-loss reports: counted by the worker while the recording is
+    /// Pairs lost, and losses of DIO changes: counted by the worker while the recording is
     /// written, from the recording once it is finished.
     fn losses(&self, viewer: &Viewer, i: Option<usize>, lanes: &[usize]) -> (u64, u64) {
         let lost = i.map_or(0, |i| viewer.recording(|r| r.lost(i)));
@@ -2308,6 +2306,56 @@ impl Bench {
             (None, None) => 0,
         };
         (lost, dio)
+    }
+
+    /// What the line under the graph says of `losses` losses of DIO changes: how many, and in a
+    /// finished recording when and for how long.
+    fn dio_loss_words(&mut self, viewer: &Viewer, losses: u64, lanes: &[usize]) -> String {
+        let times = match losses {
+            1 => "once".to_owned(),
+            2 => "twice".to_owned(),
+            n => format!("{n} times"),
+        };
+        let (None, Some(&lane), Some(channels)) = (&self.live, lanes.first(), &self.channels)
+        else {
+            return format!("DIO changes lost {times}");
+        };
+        if let Some((counted, words)) = &self.dio_lost
+            && *counted == losses
+        {
+            return words.clone();
+        }
+        let lost = viewer.recording(|r| match r.known(lane) {
+            Ok(ChannelPlace::Digital { start, gaps, .. }) => {
+                // One from the recording's start isn't among them: the channel starts after it.
+                let first = (gaps.len() < r.gaps(lane)).then_some(0..start);
+                first
+                    .into_iter()
+                    .chain(gaps.iter().map(|gap| gap.from..gap.to))
+                    .collect()
+            }
+            _ => Vec::new(),
+        });
+        let words = match lost.first() {
+            None => format!("DIO changes lost {times}"),
+            Some(first) => {
+                let ticks: i64 = lost.iter().map(|gap| gap.end - gap.start).sum();
+                let long = si(channels.seconds(ticks), "s");
+                match (lost.len(), first.start) {
+                    (1, 0) => format!("DIO changes lost in the first {long}"),
+                    (1, at) => format!(
+                        "DIO changes lost for {long} at {}",
+                        marker_time(channels.seconds(at))
+                    ),
+                    (_, at) => format!(
+                        "DIO changes lost {times}, {long} in all, the first at {}",
+                        marker_time(channels.seconds(at))
+                    ),
+                }
+            }
+        };
+        self.dio_lost = Some((losses, words.clone()));
+        words
     }
 
     /// Deletes the recording at `path` from disk. The panel has asked.
@@ -2706,7 +2754,8 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
     use escapement_verge_probe::stream::{
-        DioHeader, Edge, Edges, End, EndReason, Header, Marker, Markers, Message, Pair, Pairs,
+        DioHeader, DioLost, Edge, Edges, End, EndReason, Header, Marker, Markers, Message, Pair,
+        Pairs,
     };
     use escapement_verge_probe::tickwave::{Context, FileWriter};
 
@@ -3096,6 +3145,36 @@ mod tests {
             (f64::INFINITY, ""),
         ] {
             assert_eq!(change(ratio), words);
+        }
+    }
+
+    /// Lost DIO changes say when, one from the recording's start among them.
+    #[test]
+    fn lost_dio_changes_say_when_and_for_how_long() {
+        const MS: u64 = 1_000_000;
+        for (lost, words) in [
+            (vec![(0, 12)], "DIO changes lost in the first 12.00 ms"),
+            (vec![(3200, 3245)], "DIO changes lost for 45.00 ms at 3.2 s"),
+            (
+                vec![(0, 12), (3200, 3245)],
+                "DIO changes lost twice, 57.00 ms in all, the first at 0 s",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut all = messages(1000, 5_000, |_| 500, true, &[]);
+            for (k, &(from, to)) in lost.iter().enumerate() {
+                all.insert(
+                    1 + k,
+                    Message::DioLost(DioLost {
+                        from_ns: from * MS,
+                        to_ns: to * MS,
+                        levels: 0,
+                    }),
+                );
+            }
+            let mut h = opened(dir.path(), &all);
+            h.step();
+            assert!(h.query_by_label(words).is_some(), "{words}");
         }
     }
 
@@ -3614,10 +3693,7 @@ mod tests {
         assert!(h.state().0.recovered.contains(&path), "listed as kept");
         h.step();
         assert!(h.get_by_label("CSV…").accesskit_node().is_disabled());
-        assert!(
-            h.query_by_label("3 DIO edge-loss reports in this recording")
-                .is_some()
-        );
+        assert!(h.query_by_label("DIO changes lost 3 times").is_some());
         until(&mut h, "the marker list", |b| {
             b.answer_now().is_some_and(|a| a.markers.list.is_some())
         });

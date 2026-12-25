@@ -16,6 +16,7 @@ compatibility.
   also works out how long a battery lasts at the average current.
 - Compare in verge-gui keeps a recording's figures over the graph while you open another one, and says
   how much the average current changed.
+- When a recording lost some DIO changes, verge-gui says when that was and for how long.
 
 ### Changed
 
