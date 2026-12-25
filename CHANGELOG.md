@@ -12,6 +12,8 @@ compatibility.
 - `verge list` and verge-gui name each probe's serial ports and, on a Pro, the connector each is on.
 - verge-gui shows the average current, the peak and the energy above the graph, for the part you see
   or select. It also says which current range read it, and what the range jumpers were set to.
+- verge-gui finds the times your board woke up: how often, for how long, and the charge each took. It
+  also works out how long a battery lasts at the average current.
 
 ### Changed
 

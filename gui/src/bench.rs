@@ -8,6 +8,7 @@ use crate::app::{
 };
 use crate::bench_worker::{Command, DioChange, Refusal, Status, group_name};
 use crate::style::{self, Role, space, text};
+use crate::wakeups::{self, WakeUps};
 use crate::worker::{Backend, Request};
 use egui::{CornerRadius, Frame, Margin, ScrollArea, Stroke, Ui, vec2};
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
@@ -27,7 +28,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
-    atomic::AtomicBool,
+    atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, TryRecvError},
 };
 use std::time::{Duration, Instant, SystemTime};
@@ -178,6 +179,20 @@ impl ReadOn {
     }
 }
 
+/// The wake-ups of the intervals the panel measures, found on a thread of their own. Dropping it
+/// stops the thread at its next look.
+struct Waking {
+    intervals: Vec<Range<i64>>,
+    cancel: Arc<AtomicBool>,
+    results: Receiver<Vec<Option<WakeUps>>>,
+    found: Option<Vec<Option<WakeUps>>>,
+}
+impl Drop for Waking {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 /// The recording under way, while it is the one open.
 struct Live {
     slot: Snapshots,
@@ -262,6 +277,9 @@ pub struct Bench {
     edges: Vec<(Range<i64>, Vec<u64>)>,
     /// The range that read an interval of the open recording, for the last one asked.
     read_on: Option<(Range<i64>, Option<ReadOn>)>,
+    waking: Option<Waking>,
+    /// The battery whose life the panel works out, in mAh.
+    battery: f64,
 }
 
 impl Bench {
@@ -311,6 +329,8 @@ impl Bench {
             span_seconds: 10.0,
             edges: Vec::new(),
             read_on: None,
+            waking: None,
+            battery: 220.0,
         }
     }
     pub fn recording(&self) -> bool {
@@ -504,6 +524,7 @@ impl Bench {
         self.channels = None;
         self.edges.clear();
         self.read_on = None;
+        self.waking = None;
         self.state = following(0);
     }
     fn open(&mut self, path: PathBuf) {
@@ -690,7 +711,8 @@ impl Bench {
             Ok(FileResult::Done(message)) => {
                 self.notice = Some(message);
             }
-            Ok(FileResult::Compacted) => {}
+            // A reading the rename cut short starts again on the copy.
+            Ok(FileResult::Compacted) => self.waking = None,
             Ok(FileResult::Recovery(paths)) => self.recovered = paths,
             Ok(FileResult::Discarded(path)) => {
                 self.recovered.retain(|p| p != &path);
@@ -1519,6 +1541,7 @@ impl Bench {
             return;
         };
         let edges = self.lane_edges(&answer);
+        let wake_ups = self.wake_ups(ui.ctx(), &answer);
         let Some(channels) = self.channels.as_ref() else {
             return;
         };
@@ -1634,7 +1657,102 @@ impl Bench {
                     });
                 }
                 ui.end_row();
+                if self.live.is_none() {
+                    for (name, value) in WAKE_UPS {
+                        label(ui, name).on_hover_text(
+                            "Found in the current. A wake-up starts where it passes the average, \
+                             and ends halfway back to what the board draws in between.",
+                        );
+                        for k in 0..columns.len() {
+                            let words = match wake_ups.get(k) {
+                                None => "…".to_owned(),
+                                Some(found) => value(found.as_ref(), channels),
+                            };
+                            ui.label(text(Role::Figures, words).color(face.ink));
+                        }
+                        ui.end_row();
+                    }
+                }
+                label(ui, "Battery life");
+                for column in &columns {
+                    let words = column
+                        .and_then(|s| Reading::new(s, channels).current?.mean())
+                        .map_or_else(|| "…".to_owned(), |mean| battery_life(self.battery, mean));
+                    ui.label(text(Role::Figures, words).color(face.ink));
+                }
+                ui.end_row();
             });
+        if channels.i.is_some() {
+            ui.horizontal(|ui| {
+                let name = label(ui, "Battery");
+                ui.add(
+                    egui::DragValue::new(&mut self.battery)
+                        .range(1.0..=1e6)
+                        .max_decimals(1)
+                        .suffix(" mAh"),
+                )
+                .labelled_by(name.id);
+            });
+        }
+    }
+
+    /// The wake-ups in each interval the answer measured, the window's first; none while they are
+    /// looked for. Not in a recording still being written, whose window moves every frame.
+    fn wake_ups(&mut self, ctx: &egui::Context, answer: &Answer) -> Vec<Option<WakeUps>> {
+        let (Some(viewer), Some(channels)) = (&self.viewer, &self.channels) else {
+            return Vec::new();
+        };
+        let Some(i) = channels.i.filter(|_| self.live.is_none()) else {
+            self.waking = None;
+            return Vec::new();
+        };
+        let intervals: Vec<Range<i64>> = answer
+            .statistics
+            .iter()
+            .map(|statistics| statistics.interval.clone())
+            .collect();
+        if self
+            .waking
+            .as_ref()
+            .is_none_or(|w| w.intervals != intervals)
+        {
+            let means: Vec<Option<f64>> = answer
+                .statistics
+                .iter()
+                .map(|statistics| Reading::new(statistics, channels).current?.mean())
+                .collect();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let (send, results) = mpsc::channel();
+            let (viewer, ctx) = (Arc::clone(viewer), ctx.clone());
+            let (asked, stop) = (intervals.clone(), Arc::clone(&cancel));
+            std::thread::spawn(move || {
+                let found = asked
+                    .iter()
+                    .zip(means)
+                    .map(|(interval, mean)| {
+                        wakeups::over(&viewer, i, interval, mean?, &stop)
+                            .ok()
+                            .flatten()
+                    })
+                    .collect();
+                if send.send(found).is_ok() {
+                    ctx.request_repaint();
+                }
+            });
+            self.waking = Some(Waking {
+                intervals,
+                cancel,
+                results,
+                found: None,
+            });
+        }
+        let Some(waking) = &mut self.waking else {
+            return Vec::new();
+        };
+        if let Ok(found) = waking.results.try_recv() {
+            waking.found = Some(found);
+        }
+        waking.found.clone().unwrap_or_default()
     }
 
     /// Each lane's edges over the window and the selection, in a recording of DIO edges alone:
@@ -2451,6 +2569,43 @@ const READINGS: [(&str, Value); 9] = [
     }),
 ];
 
+/// A wake-up row's figure, from one interval's.
+type WakeUpValue = fn(Option<&WakeUps>, &Channels) -> String;
+
+const WAKE_UPS: [(&str, WakeUpValue); 4] = [
+    ("Wake-ups", |w, _| {
+        w.map_or("none".into(), |w| w.count.to_string())
+    }),
+    ("Every", |w, c| {
+        w.and_then(|w| w.every)
+            .map_or("–".into(), |every| si(every / c.rate, "s"))
+    }),
+    ("Awake for", |w, c| {
+        w.map_or("–".into(), |w| si(w.awake / c.rate, "s"))
+    }),
+    ("Charge each", |w, c| {
+        w.map_or("–".into(), |w| si(w.charge / c.rate, "C"))
+    }),
+];
+
+/// How long a battery of `mah` lasts at `amps`, in the unit that suits it.
+fn battery_life(mah: f64, amps: f64) -> String {
+    if amps <= 0.0 {
+        return "–".into();
+    }
+    let hours = mah * 1e-3 / amps;
+    let (value, unit) = match hours {
+        h if h < 48.0 => (h, "hours"),
+        h if h < 24.0 * 730.0 => (h / 24.0, "days"),
+        h => (h / (24.0 * 365.25), "years"),
+    };
+    if value < 100.0 {
+        format!("{value:.1} {unit}")
+    } else {
+        format!("{value:.0} {unit}")
+    }
+}
+
 #[cfg(test)]
 pub(crate) use tests::write_for_pictures;
 
@@ -2751,6 +2906,56 @@ mod tests {
         for name in ["Window  ", "Mean  ", "Peak  ", "Energy  "] {
             let figure = h.get_by_label_contains(name).rect();
             assert!(figure.left() > SIDE && figure.bottom() < 200.0, "{name}");
+        }
+    }
+
+    /// A 30 ms pulse a second over a floor: the window has ten whole ones, and a selection of the
+    /// floor has none.
+    #[test]
+    fn the_panel_counts_wake_ups_and_works_out_the_battery() {
+        let dir = tempfile::tempdir().unwrap();
+        // 16.017 mA and 101.8 µA, less the 5 µA of the probe's own divider.
+        let node = |i: u32| if i % 1000 < 30 { 3000 } else { 20 };
+        let mut h = opened(dir.path(), &messages(1000, 20_000, node, false, &[]));
+        let measured = |b: &Bench| b.waking.as_ref().is_some_and(|w| w.found.is_some());
+        until(&mut h, "the wake-ups", measured);
+        h.step();
+        // The window is the last ten seconds, which start with a pulse: it can't tell that one's
+        // start from its middle.
+        for words in ["9", "1.000 s", "30.00 ms", "480.5 µC"] {
+            assert!(h.query_by_label(words).is_some(), "{words}");
+        }
+        // 579.3 µA on average.
+        assert!(h.query_by_label("15.8 days").is_some());
+        h.state_mut().battery = 1000.0;
+        h.step();
+        assert!(h.query_by_label("71.9 days").is_some());
+
+        let selection = seconds(&h, 12.1)..seconds(&h, 12.9);
+        h.state_mut().select(selection);
+        until(&mut h, "the selection's answer", |b| {
+            b.selection_statistics().is_some()
+        });
+        until(&mut h, "both intervals' wake-ups", |b| {
+            b.waking
+                .as_ref()
+                .is_some_and(|w| w.found.as_ref().is_some_and(|f| f.len() == 2))
+        });
+        h.step();
+        assert!(h.query_by_label("9").is_some() && h.query_all_by_label("none").count() >= 1);
+        assert!(h.query_by_label("409 days").is_some());
+    }
+
+    #[test]
+    fn a_batterys_life_takes_the_unit_that_suits_it() {
+        for (mah, amps, words) in [
+            (220.0, 517.7e-6, "17.7 days"),
+            (220.0, 0.022, "10.0 hours"),
+            (220.0, 1e-6, "25.1 years"),
+            (1000.0, 1e-4, "417 days"),
+            (220.0, 0.0, "–"),
+        ] {
+            assert_eq!(battery_life(mah, amps), words);
         }
     }
 

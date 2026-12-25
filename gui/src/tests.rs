@@ -1410,7 +1410,7 @@ fn pictures_of_the_fix_round(
     steps(&mut h, 30);
     press(&mut h, "Select to next marker");
     steps(&mut h, 60);
-    h.get_by_label("Unmeasured").scroll_to_me();
+    h.get_by_label("Battery life").scroll_to_me();
     steps(&mut h, 20);
     shoot(&mut h, "49b-bench-file-measurements");
     press(&mut h, "Discard…");

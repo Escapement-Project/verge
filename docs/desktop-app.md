@@ -106,6 +106,18 @@ the samples, so zooming doesn't change them.
 You can type the interval's ends exactly, or use Select to next marker to select from one marker to
 the next.
 
+### Wake-ups and battery life
+
+If your board sleeps and wakes over and over, the panel says how many times it woke, how often, how
+long it stayed awake and what charge each wake-up took. It finds them in the current, so you don't
+need a pin for it: a wake-up starts where the current rises above the interval's average, and ends
+halfway back to what your board draws in between. One that the interval cuts in two isn't counted.
+The figures come once the recording has ended.
+
+Type your battery's capacity and Battery life says how long it lasts at the interval's average
+current. Pick an interval that covers a few whole rounds of waking and sleeping. A real battery gives
+somewhat less, because it also loses charge by itself.
+
 ### Keeping and exporting
 
 Recordings stay in a `captures` folder in the data folder until you press Discard, which deletes the

@@ -82,9 +82,10 @@ back to sleep. When the recording ends, verge prints the total energy:
 EV3E7A91C2: 250012 samples to run.tickwave, 17.1 mJ; the capture stopped.
 ```
 
-Divide the energy by the length of the recording and you have the average power. Here that's 17.1 mJ
-over 10 seconds, or 1.71 mW. A battery that holds 1,000 mWh would last about 585 hours at that rate,
-before you allow for the battery's own losses.
+The [desktop app](desktop-app.md#wake-ups-and-battery-life) does the sum for you: open the recording
+and type in your battery's capacity. By hand, divide the energy by the length of the recording and
+you have the average power. Here that's 17.1 mJ over 10 seconds, or 1.71 mW. A battery that holds
+1,000 mWh would last about 585 hours at that rate, before you allow for the battery's own losses.
 
 ## Before you trust a sleep reading
 

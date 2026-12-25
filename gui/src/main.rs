@@ -12,6 +12,7 @@ mod mark;
 mod style;
 #[cfg(test)]
 mod tests;
+mod wakeups;
 mod worker;
 
 use std::sync::{Arc, OnceLock};
