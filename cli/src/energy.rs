@@ -111,10 +111,10 @@ pub enum EnergyCommand {
         #[command(flatten)]
         range: RangeArg,
     },
-    /// Show the newest voltage and current sample.
+    /// Show the newest voltage and current sample. Fails if there is none.
     Latest,
     /// Show the energy since the last start. A stopped capture keeps its total until the next
-    /// start or a restart.
+    /// start or a restart. Fails if there is none, or if a fault ended the capture.
     Total,
     /// Stop the capture and show its total.
     Stop,
@@ -131,9 +131,10 @@ pub enum EnergyCommand {
     /// peaks. The power graph plots each interval's mean from the total, which counts every
     /// sample.
     Watch {
-        /// Voltage and current samples a second, for a capture this starts, as 25000 or 25k.
-        #[arg(long, default_value_t = DEFAULT_RATE, value_parser = parse_rate)]
-        rate: u32,
+        /// Voltage and current samples a second, for a capture this starts, as 25000, the default,
+        /// or 25k. Refused while a capture runs, which keeps its own.
+        #[arg(long, value_parser = parse_rate)]
+        rate: Option<u32>,
         /// How often to read the probe, as 100ms or 1s.
         #[arg(long, value_name = "DURATION", default_value = "100ms", value_parser = humantime::parse_duration)]
         every: Duration,
@@ -160,13 +161,17 @@ pub enum EnergyCommand {
     /// a moment as it reads the supply, or as it times a debugger's reads.
     ///
     /// Each DIO pin --dio names is recorded too. Ctrl-C ends the recording.
+    ///
+    /// Fails if the voltage was 0 V from start to end, unless it recorded pins: nothing fed the
+    /// target, so there is nothing to measure. The file is kept.
     Record {
         /// The file to write. `-` writes CSV to stdout.
         #[arg(long, value_name = "FILE")]
         out: std::path::PathBuf,
-        /// Voltage and current samples a second, for a capture this starts, as 25000 or 25k.
-        #[arg(long, default_value_t = DEFAULT_RATE, value_parser = parse_rate)]
-        rate: u32,
+        /// Voltage and current samples a second, for a capture this starts, as 25000, the default,
+        /// or 25k. Refused while a capture runs, which keeps its own.
+        #[arg(long, value_parser = parse_rate)]
+        rate: Option<u32>,
         /// Stop after this long.
         #[arg(long = "for", value_name = "DURATION", value_parser = humantime::parse_duration)]
         limit: Option<Duration>,
@@ -293,6 +298,40 @@ fn capturing<T: VergeTransport + ?Sized>(pro: &mut VergeControl<'_, T>) -> bool 
         .is_ok_and(|status| status.running)
 }
 
+/// Refuses a rate or ranges asked for while a capture runs, which keeps its own.
+fn refuse_settings<T: VergeTransport + ?Sized>(
+    pro: &mut VergeControl<'_, T>,
+    name: &str,
+    rate: Option<u32>,
+    range: Option<Ranges>,
+) -> Result<()> {
+    let asked = match (rate, range) {
+        (None, None) => return Ok(()),
+        (Some(_), None) => "--rate",
+        (None, Some(_)) => "--range",
+        (Some(_), Some(_)) => "--rate and --range",
+    };
+    if capturing(pro) {
+        bail!(
+            "{name} already runs a capture, which keeps its rate and ranges. Leave out {asked} to take it as it is, or end it first with `verge energy stop`"
+        );
+    }
+    Ok(())
+}
+
+/// What a voltage of 0 V means, and how to end it.
+fn unpowered<T: VergeTransport + ?Sized>(pro: &mut VergeControl<'_, T>) -> &'static str {
+    match pro.read_target_power() {
+        Ok(false) => {
+            "nothing feeds the target. The Pro's own supply is off: `verge power on` turns it on"
+        }
+        _ => "nothing feeds the target through J9",
+    }
+}
+
+/// The highest voltage, in millivolts, that a target without a supply still reads.
+const UNPOWERED_MILLIVOLTS: u32 = 100;
+
 /// The refusal for a build without the capture commands this tool uses, named plainly as the other
 /// refusals for old builds are. The command was not sent.
 fn old_build<T: VergeTransport + ?Sized>(
@@ -403,12 +442,9 @@ pub fn energy<B: Bus>(
         }),
         EnergyCommand::Latest => with_pro(bus, serial, energy, |name, pro| {
             let latest = match pro.latest_energy_sample() {
-                Err(CommandError::Firmware(EnergyError::DmaError)) => {
-                    outputln!(
-                        "{name}'s capture failed: the ADC overran, its DMA failed or the probe fell behind reading it. A new start clears the fault."
-                    );
-                    return Ok(());
-                }
+                Err(CommandError::Firmware(EnergyError::DmaError)) => bail!(
+                    "{name}'s capture failed: the ADC overran, its DMA failed or the probe fell behind reading it. A new start clears the fault."
+                ),
                 latest => latest.with_context(|| format!("reading {name}'s newest sample"))?,
             };
             match latest {
@@ -428,11 +464,11 @@ pub fn energy<B: Bus>(
                     ),
                 },
                 EnergyCaptureSample::NoSample => {
-                    outputln!("{name}'s capture has no complete sample yet.");
+                    bail!("{name}'s capture has no complete sample yet")
                 }
-                EnergyCaptureSample::Stopped => {
-                    outputln!("{name} is not capturing: start a capture first.");
-                }
+                EnergyCaptureSample::Stopped => bail!(
+                    "{name} is not capturing: start a capture with `verge energy start` first"
+                ),
                 _ => bail!("{name} answered with a reading this tool does not know"),
             }
             Ok(())
@@ -441,7 +477,11 @@ pub fn energy<B: Bus>(
             let total = pro
                 .read_energy_accumulator()
                 .with_context(|| format!("reading {name}'s total"))?;
-            outputln!("{name}: {}.", describe_total(name, total)?);
+            let described = describe_total(name, total)?;
+            if !matches!(total, EnergyTotal::Total(_)) {
+                bail!("{name}: {described}");
+            }
+            outputln!("{name}: {described}.");
             Ok(())
         }),
         EnergyCommand::Stop => with_pro(bus, serial, energy, |name, pro| {
@@ -593,6 +633,14 @@ fn record<B: Bus>(
         "{name}: {} samples to {file}{format}, {energy}; {why}.",
         recorded.total.pairs
     ));
+    // Without a pair there is no voltage to judge by.
+    let unpowered = (recorded.total.pairs > 0 && recorded.peak_millivolts < UNPOWERED_MILLIVOLTS)
+        .then(|| {
+            format!(
+                "It read 0 V throughout: {}",
+                unpowered(&mut reader.control())
+            )
+        });
     if recorded.high_range_only {
         say("The capture held the high range.");
     }
@@ -625,7 +673,14 @@ fn record<B: Bus>(
             crate::times(recorded.edges_lost as usize)
         ));
     }
-    Ok(())
+    match unpowered {
+        None => Ok(()),
+        Some(why) if recorded.dio != 0 => {
+            tracing::warn!("{why}");
+            Ok(())
+        }
+        Some(why) => bail!("{why}"),
+    }
 }
 
 /// Each reported pin's edges, as "400 edges on DIO3. DIO0, DIO1, DIO2 did not change."

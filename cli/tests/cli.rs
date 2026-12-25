@@ -35,8 +35,8 @@ fn closed_stdout_ends_commands_quietly() {
         ("bench", vec!["list", "-v"]),
         ("ours-pro", vec!["dio"]),
         ("ours-pro", vec!["power"]),
-        ("ours-pro", vec!["energy", "latest"]),
-        ("ours-pro", vec!["energy", "total"]),
+        ("ours-pro-energy", vec!["energy", "latest"]),
+        ("ours-pro-energy", vec!["energy", "total"]),
         ("ours-pro", vec!["energy", "calibration"]),
         ("ours-pro", vec!["energy", "watch", "--for", "1s"]),
         ("ours", vec!["release"]),
@@ -1518,14 +1518,18 @@ fn energy_latest_reads_a_running_capture() {
 }
 
 #[test]
-fn energy_latest_says_when_nothing_captures() {
-    tool("ours-pro")
-        .args(["energy", "latest"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(
-            "is not capturing: start a capture first.",
-        ));
+fn energy_latest_and_total_fail_when_nothing_captures() {
+    for (args, says) in [
+        ("latest", "is not capturing: start a capture with"),
+        ("total", "no capture since the probe started"),
+    ] {
+        tool("ours-pro")
+            .args(["energy", args])
+            .assert()
+            .code(1)
+            .stdout("")
+            .stderr(predicate::str::contains(says));
+    }
 }
 
 #[test]
@@ -1626,8 +1630,8 @@ fn energy_latest_reports_a_fault() {
     tool("ours-pro-energy-failed")
         .args(["energy", "latest"])
         .assert()
-        .success()
-        .stdout(predicate::str::contains(
+        .code(1)
+        .stderr(predicate::str::contains(
             "capture failed: the ADC overran, its DMA failed or the probe fell behind reading it. A new start clears the fault.",
         ));
 }
@@ -1670,13 +1674,15 @@ fn power_energy_and_dio_work_while_a_debugger_holds_the_probe() {
         &["energy", "calibration"],
         &["energy", "watch", "--for", "200ms"],
     ] {
-        let free = tool("ours-pro").args(args).assert().success();
-        let held = tool("ours-pro-debugger").args(args).assert().success();
-        assert_eq!(
-            String::from_utf8_lossy(&held.get_output().stdout),
-            String::from_utf8_lossy(&free.get_output().stdout),
-            "{args:?}"
-        );
+        let [free, held] = ["ours-pro-powered", "ours-pro-debugger"].map(|scenario| {
+            let output = tool(scenario).args(args).output().unwrap();
+            (
+                output.status.code(),
+                String::from_utf8(output.stdout).unwrap(),
+                String::from_utf8(output.stderr).unwrap(),
+            )
+        });
+        assert_eq!(held, free, "{args:?}");
     }
 }
 
@@ -1952,7 +1958,7 @@ fn energy_record_lines_up_dio_edges_with_the_pairs() {
 fn energy_record_stops_the_capture_it_started() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("own.sr");
-    tool("ours-pro")
+    tool("ours-pro-powered")
         .args([
             "energy", "record", "--rate", "2000", "--for", "500ms", "--out",
         ])
@@ -1975,7 +1981,7 @@ fn energy_record_holds_the_high_range_when_asked() {
     let dir = tempfile::tempdir().unwrap();
     for (range, low, under) in [("auto", true, false), ("high", false, true)] {
         let out = dir.path().join(format!("{range}.csv"));
-        let output = tool("ours-pro")
+        let output = tool("ours-pro-powered")
             .args([
                 "energy", "record", "--csv", "--for", "500ms", "--range", range, "--out",
             ])
@@ -2004,6 +2010,54 @@ fn energy_record_holds_the_high_range_when_asked() {
             &csv[..200.min(csv.len())]
         );
         assert_eq!(csv.contains(",under"), under, "{range}");
+    }
+}
+
+/// A target without a supply reads 0 V and 0 A, which a script would take for a very low current.
+#[test]
+fn energy_record_fails_when_nothing_fed_the_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("off.csv");
+    let record = |pins: &[&str]| {
+        tool("ours-pro")
+            .args(["energy", "record", "--rate", "1k", "--for", "200ms"])
+            .args(pins)
+            .arg("--out")
+            .arg(&out)
+            .assert()
+            .stderr(predicate::str::contains("It read 0 V throughout"))
+            .stderr(predicate::str::contains("`verge power on` turns it on"))
+    };
+    record(&[]).code(1);
+    let csv = std::fs::read_to_string(&out).unwrap();
+    assert!(csv.lines().count() > 100, "the file is kept: {csv}");
+    // Its pins may be what the recording was for.
+    record(&["--dio", "3"]).success();
+}
+
+/// A capture keeps the rate and ranges it was started with, so a recording that names its own
+/// would be another one than was asked for.
+#[test]
+fn energy_refuses_a_rate_or_range_for_a_running_capture() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("earlier.csv");
+    std::fs::write(&out, "an earlier recording").unwrap();
+    for (asked, named) in [
+        (&["--rate", "25k"][..], "Leave out --rate to"),
+        (&["--range", "auto"], "Leave out --range to"),
+    ] {
+        tool("ours-pro-energy")
+            .args(["energy", "record", "--for", "200ms", "--out"])
+            .arg(&out)
+            .args(asked)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("already runs a capture"))
+            .stderr(predicate::str::contains(named));
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap(),
+            "an earlier recording"
+        );
     }
 }
 

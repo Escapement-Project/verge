@@ -28,7 +28,8 @@ const SLICE: Duration = Duration::from_millis(20);
 const SLICES: f64 = 1024.0;
 
 pub struct Options {
-    pub rate: u32,
+    /// For a capture this starts, which takes the default without it.
+    pub rate: Option<u32>,
     pub every: Duration,
     pub window: Duration,
     pub limit: Option<Duration>,
@@ -211,10 +212,15 @@ impl Model {
                 range,
                 sequence,
             }) => format!(
-                "{}  {}  ({})  sample {sequence}",
+                "{}  {}  ({})  sample {sequence}{}",
                 si(f64::from(millivolts) * 1e-3, "V"),
                 si(f64::from(nanoamps) * 1e-9, "A"),
                 range_name(range),
+                if millivolts < super::UNPOWERED_MILLIVOLTS {
+                    "  nothing feeds the target: see `verge power`"
+                } else {
+                    ""
+                }
             ),
             Some(Newest::Raw {
                 voltage_code,
@@ -436,11 +442,7 @@ pub fn watch<B: Bus>(
     }
     let streams = pro.transport().streams();
     let started_at = if running {
-        if options.range.is_some() {
-            tracing::warn!(
-                "{name} already runs a capture, which keeps its current ranges: --range is for a capture this starts"
-            );
-        }
+        super::refuse_settings(pro, name, options.rate, options.range)?;
         if streams && let Err(error) = pro.stream_energy_capture_identified(0) {
             return Err(super::energy_error(
                 pro,
@@ -453,10 +455,11 @@ pub fn watch<B: Bus>(
     } else {
         pro.set_energy_ranges(options.range.unwrap_or_default().into())
             .with_context(|| format!("setting {name}'s current ranges"))?;
+        let rate = options.rate.unwrap_or(super::DEFAULT_RATE);
         let start = if streams {
-            pro.start_energy_stream_identified(options.rate, 0)
+            pro.start_energy_stream_identified(rate, 0)
         } else {
-            pro.start_energy_capture_identified(options.rate)
+            pro.start_energy_capture_identified(rate)
         };
         match start {
             Ok(start) => Some(start.actual_rate_pairs_per_second),
@@ -939,7 +942,7 @@ mod tests {
             escapement_verge_probe::verge_aux::Aux::open(bus.open_aux(&device).unwrap()).unwrap();
         let mut pro: Pro<'_> = escapement_verge_probe::VergeControl::new(&mut aux);
         let options = Options {
-            rate: 1000,
+            rate: None,
             every: Duration::from_millis(100),
             window: Duration::from_secs(30),
             limit: Some(Duration::from_millis(300)),
@@ -960,7 +963,7 @@ mod tests {
             escapement_verge_probe::verge_aux::Aux::open(bus.open_aux(&device).unwrap()).unwrap();
         let mut pro: Pro<'_> = escapement_verge_probe::VergeControl::new(&mut aux);
         let options = Options {
-            rate: 1000,
+            rate: None,
             every: Duration::from_millis(100),
             window: Duration::from_secs(30),
             limit: Some(Duration::ZERO),
@@ -989,7 +992,7 @@ mod tests {
         pro.stream_energy_capture_identified(0).unwrap();
         let mut model = Model::new("CJ3E7A91C2", None, Duration::from_secs(30));
         let options = Options {
-            rate: 1000,
+            rate: Some(1000),
             every: Duration::from_millis(100),
             window: Duration::from_secs(30),
             limit: Some(Duration::from_millis(500)),
@@ -1024,10 +1027,10 @@ mod tests {
         );
     }
 
-    /// A watch that starts its capture asks for the range first, and shows it held; one that
-    /// finds a capture running asks for nothing, which would decide the next start's instead.
+    /// A watch that starts its capture asks for the range first, and shows it held. One that finds
+    /// a capture running can't give it another rate or range, so it says so and leaves it alone.
     #[test]
-    fn a_watch_asks_for_the_range_only_for_a_capture_it_starts() {
+    fn a_watch_sets_the_range_only_of_a_capture_it_starts() {
         for running in [false, true] {
             let (bus, device) = if running {
                 pro_with_a_capture()
@@ -1044,18 +1047,24 @@ mod tests {
                     .unwrap();
             let mut pro: Pro<'_> = escapement_verge_probe::VergeControl::new(&mut aux);
             let options = Options {
-                rate: 1000,
+                rate: Some(1000),
                 every: Duration::from_millis(100),
                 window: Duration::from_secs(30),
                 limit: Some(Duration::from_millis(300)),
                 range: Some(super::super::Ranges::High),
             };
-            watch(&bus, "CJ3E7A91C2", &mut pro, &options, &Cancel::new()).unwrap();
+            let watched = watch(&bus, "CJ3E7A91C2", &mut pro, &options, &Cancel::new());
+            let refused = watched.err().map(|error| error.to_string());
+            assert_eq!(
+                refused.is_some_and(|why| why.contains("Leave out --rate and --range")),
+                running
+            );
             let log = aux_log(&bus);
             let asked = log.iter().position(|hex| hex == "900e01");
             let started = log.iter().position(|hex| hex.starts_with("9009"));
             if running {
-                assert!(asked.is_none() && started.is_none(), "{log:?}");
+                let followed = log.iter().any(|hex| hex.starts_with("900a"));
+                assert!(asked.is_none() && started.is_none() && !followed, "{log:?}");
             } else {
                 assert!(asked.is_some() && asked < started, "{log:?}");
             }
@@ -1140,7 +1149,7 @@ mod tests {
         let mut aux = escapement_verge_probe::verge_aux::Aux::open(link).unwrap();
         let mut pro: Pro<'_> = escapement_verge_probe::VergeControl::new(&mut aux);
         let options = Options {
-            rate: 1000,
+            rate: Some(1000),
             every: Duration::from_millis(100),
             window: Duration::from_secs(30),
             limit: Some(Duration::from_millis(300)),

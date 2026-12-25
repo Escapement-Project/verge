@@ -63,7 +63,8 @@ fn stdout_file() -> std::io::Result<std::fs::File> {
 #[derive(Clone)]
 pub struct Options {
     pub out: PathBuf,
-    pub rate: u32,
+    /// For a capture this starts, which takes the default without it.
+    pub rate: Option<u32>,
     pub limit: Option<Duration>,
     pub format: Format,
     /// The DIO pins whose edges to record, bit `k` for DIO`k`.
@@ -86,6 +87,8 @@ pub struct Recorded {
     pub high_range_only: bool,
     /// Pairs read under range (Sample::under_range).
     pub under_range: u64,
+    /// The highest voltage read.
+    pub peak_millivolts: u32,
 }
 
 /// A reader's error, in the words of the other energy commands: an old build's refusal named as
@@ -121,7 +124,8 @@ pub fn record<B: Bus, L: AuxLink>(
     options: &Options,
     cancel: &Cancel,
 ) -> Result<Recorded> {
-    let asked = EnergyStream::new(options.rate)
+    super::refuse_settings(&mut reader.control(), name, options.rate, options.range)?;
+    let asked = EnergyStream::new(options.rate.unwrap_or(super::DEFAULT_RATE))
         .ranges(options.range.unwrap_or_default().into())
         .dio(options.dio);
     // The probe answers before the file is touched, so a refused start leaves an earlier
@@ -130,9 +134,6 @@ pub fn record<B: Bus, L: AuxLink>(
         .start_energy(&asked)
         .map_err(|error| reader_error(reader, name, error))?;
     match began {
-        Began::Joined if options.range.is_some() => tracing::warn!(
-            "{name} already runs a capture, which keeps its current ranges: --range is for a capture this starts"
-        ),
         // Only a capture that failed is replaced: a running one is joined.
         Began::Started {
             replaced: Some(total),
@@ -256,6 +257,7 @@ fn stream<B: Bus, L: AuxLink>(
         edges_lost: counts.edge_losses,
         high_range_only: reader.header().is_some_and(|header| header.high_range_only),
         under_range: counts.under_range,
+        peak_millivolts: counts.peak_millivolts,
     })
 }
 
@@ -300,7 +302,7 @@ mod tests {
     fn options(out: &Path, csv: bool) -> Options {
         Options {
             out: out.to_owned(),
-            rate: 1000,
+            rate: Some(1000),
             limit: Some(Duration::from_millis(300)),
             format: if csv { Format::Csv } else { Format::Sigrok },
             dio: 0,
@@ -334,6 +336,7 @@ mod tests {
                 &mut reader,
                 &Options {
                     limit: Some(Duration::ZERO),
+                    rate: None,
                     ..options(&out, true)
                 },
                 &Cancel::new(),

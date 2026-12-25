@@ -7,8 +7,17 @@ compatibility.
 
 ## [Unreleased]
 
+### Changed
+
+- `verge energy record` and `watch` refuse `--rate` and `--range` while a capture runs. The capture
+  keeps its own, so the recording had another rate than you asked for, and only `--range` was
+  mentioned.
+
 ### Fixed
 
+- `verge energy record` fails if the voltage was 0 V from start to end, and says so if the Pro's
+  supply is off. It used to report 0 J and succeed. `watch` says it on the screen.
+- `verge energy latest` and `total` fail if there is no capture to read.
 - Opening a recording in verge-gui while `verge`, or a second window, was still recording it cut the
   recording short, and nothing said so. verge-gui now leaves the file alone and tells you.
 
