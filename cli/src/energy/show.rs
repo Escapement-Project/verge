@@ -175,13 +175,15 @@ fn wake_ups(cycle: &Cycle) -> Vec<String> {
     lines
 }
 
-/// A line for each pin that changed, and one for all that stayed high or low.
+/// A line for each pin that changed or may have, and one for all that stayed high or low.
 fn pins(pins: &[Pin]) -> Vec<String> {
-    let mut lines: Vec<String> = pins.iter().filter(|pin| pin.edges > 0).map(pin).collect();
+    let still = |pin: &&Pin| pin.edges == 0 && pin.unknown == 0.0;
+    let mut lines: Vec<String> = pins.iter().filter(|pin| !still(pin)).map(pin).collect();
     for (high, word) in [(true, "high"), (false, "low")] {
         let still = pins
             .iter()
-            .filter(|pin| pin.edges == 0 && (pin.high > 0.5) == high)
+            .filter(still)
+            .filter(|pin| (pin.high > 0.5) == high)
             .fold(0, |mask, pin| mask | 1 << pin.pin);
         if still != 0 {
             lines.push(format!("  {} stayed {word}", dio::names(still)));

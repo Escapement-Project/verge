@@ -2123,6 +2123,32 @@ fn energy_record_fails_when_the_capture_ends_early() {
     }
 }
 
+/// A pin with no edge in the file may have had one where edges were lost.
+#[test]
+fn energy_show_does_not_vouch_for_a_pin_whose_edges_were_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    for (scenario, steady) in [
+        ("ours-pro-powered", true),
+        ("ours-pro-powered-edge-loss", false),
+    ] {
+        let out = dir.path().join(format!("{scenario}.tickwave"));
+        tool(scenario)
+            .args(["energy", "record", "--dio", "all", "--for", "60ms", "--out"])
+            .arg(&out)
+            .assert()
+            .success();
+        let shown = Command::cargo_bin("verge")
+            .unwrap()
+            .args(["energy", "show"])
+            .arg(&out)
+            .assert()
+            .success();
+        let shown = String::from_utf8(shown.get_output().stdout.clone()).unwrap();
+        assert_eq!(shown.contains("DIO0, DIO1, DIO2"), steady, "{shown}");
+        assert_eq!(shown.contains("unknown for"), !steady, "{shown}");
+    }
+}
+
 /// A capture keeps the rate and ranges it was started with, so a recording that names its own
 /// would be another one than was asked for.
 #[test]
