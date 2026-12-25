@@ -645,7 +645,12 @@ fn a_csv_record_lists_the_finished_probes() {
         .args(["batch", "--yes", "--count", "3", "--record"])
         .arg(&record)
         .assert()
-        .code(1);
+        .code(1)
+        // Whoever files the list has to know that it's a probe short.
+        .stderr(predicate::str::contains(format!(
+            "1 probe not done, so not in {}: QK7RM2VTX8D45 at 1-4 (skipped)",
+            record.display()
+        )));
     let text = std::fs::read_to_string(&record).unwrap();
     std::fs::remove_file(&record).unwrap();
     let lines: Vec<&str> = text.lines().collect();

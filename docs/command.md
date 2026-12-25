@@ -226,7 +226,8 @@ was in ISP mode.
 
 A file named `.csv` is a list to open in a spreadsheet: a header, then one line for each probe that
 was updated or up to date already, with the same columns. Its serial is under `serial_after`. A probe
-that gets another version later gets another line.
+that gets another version later gets another line. A probe that isn't done isn't on it, and verge
+names each one when the batch ends.
 
 ## `isp`
 

@@ -159,8 +159,8 @@ enum Command {
     ///
     /// Choose the image and the probes it takes once, answer one question, then plug probes in
     /// one after another or several on a hub. Each finished probe blinks so you can tell which to
-    /// unplug. Ctrl-C stops taking new probes; the one under way finishes. Every probe gets a line
-    /// in the record file.
+    /// unplug. Ctrl-C stops taking new probes; the one under way finishes. The record file says what
+    /// happened to each probe.
     ///
     /// A probe that needs the ISP jumper is skipped, saying so. Fit the jumper and plug the probe in
     /// again: the batch flashes it, then waits for it to come back without the jumper, and updates
@@ -1558,8 +1558,13 @@ fn batch<B: Bus + Sync, H: Http>(
     output.line(format_args!("Batch {ended}: {tally}."));
     let undone = batch.undone();
     if !undone.is_empty() {
+        let absent = if output.record.is_list() {
+            format!(", so not in {}", path.display())
+        } else {
+            String::new()
+        };
         bail!(
-            "{} not done: {}",
+            "{} not done{absent}: {}",
             count(undone.len(), "probe"),
             undone.join(", ")
         );
