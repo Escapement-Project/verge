@@ -599,7 +599,7 @@ impl Bench {
         self.to_open = Some(path);
     }
     /// Opens `to_open`: a finished recording at once; one a crash cut off once compacting has
-    /// finished it.
+    /// finished it. One another program is recording stays as it is.
     fn open_now(&mut self, ctx: &egui::Context) {
         let Some(path) = self.to_open.clone() else {
             return;
@@ -617,10 +617,23 @@ impl Bench {
                 Ok(viewer) => self.show_viewer(Arc::new(viewer)),
                 Err(error) => self.notice = Some(format!("Opening {}: {error}", path.display())),
             },
-            Ok(false) => {
-                self.notice = Some("Repairing the recording a crash cut off…".into());
-                self.compact(path, None);
-            }
+            Ok(false) => match recordings::being_written(&path) {
+                Ok(false) => {
+                    self.notice = Some("Repairing the recording a crash cut off…".into());
+                    self.compact(path, None);
+                }
+                Ok(true) => {
+                    self.close();
+                    self.notice = Some(
+                        "Another program is still recording to this file. Open it once that \
+                         recording has ended."
+                            .into(),
+                    );
+                }
+                Err(error) => {
+                    self.notice = Some(format!("Opening {}: {error}", path.display()));
+                }
+            },
             Err(error) => self.notice = Some(format!("Opening {}: {error}", path.display())),
         }
     }
@@ -3545,6 +3558,35 @@ mod tests {
         assert!(recordings::finished(&path).unwrap());
         assert_eq!(h.state().notice, None);
         assert!(h.state().recovered.contains(&path), "listed as kept");
+    }
+
+    /// Repairing it would cut the other program's recording short.
+    #[test]
+    fn a_recording_another_program_is_writing_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("under-way.tickwave");
+        let whole = messages(1000, 20_000, pulses, false, &[]);
+        let mut writer = FileWriter::create(&path, Context::default()).unwrap();
+        for message in &whole {
+            writer.ingest(message).unwrap();
+        }
+        writer.flush().unwrap();
+        let under_way = std::fs::read(&path).unwrap();
+        let mut bench = Bench::new(dir.path());
+        bench.open(path.clone());
+        let mut h = harness(bench);
+        until(&mut h, "an answer", |b| b.notice.is_some() && !b.busy());
+        h.step();
+        h.get_by_label_contains("Another program is still recording to this file.");
+        assert!(h.state().path.is_none(), "nothing is open");
+        assert_eq!(std::fs::read(&path).unwrap(), under_way);
+
+        // Once it has ended, it opens.
+        writer.finish().unwrap();
+        h.state_mut().open(path.clone());
+        h.step();
+        settle(&mut h);
+        assert!(h.state().viewer.is_some(), "{:?}", h.state().notice);
     }
 
     #[test]
