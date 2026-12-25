@@ -83,7 +83,7 @@ you can see what a signal on your board did as the current changed.
 - At 62,500 and 100,000 samples a second, the probe averages half as many readings of the voltage
   and current to make room for it, so those two are noisier.
 - With nothing connected it reads 0 V, and it may not read the last tens of millivolts above that.
-- It isn't calibrated, and we haven't tried it on hardware yet.
+- It isn't calibrated.
 
 ## How wake-ups are found
 
