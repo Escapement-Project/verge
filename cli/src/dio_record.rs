@@ -125,7 +125,7 @@ pub fn record<B: Bus>(
         ));
     }
     if recorded.reason != EndReason::Asked {
-        say("The stream ended before this side asked: another program restarted it.");
+        bail!("the recording ended early: another program restarted the stream");
     }
     Ok(())
 }

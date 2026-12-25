@@ -2099,6 +2099,30 @@ fn energy_record_fails_when_nothing_fed_the_target() {
     record(&["--dio", "3"]).success();
 }
 
+/// A script that asked for 5 s must not take 1 s of it for the whole. The file is kept.
+#[test]
+fn energy_record_fails_when_the_capture_ends_early() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("fault.csv");
+    for (limit, why) in [
+        (&["--for", "5s"][..], "ended before the 5s you asked for"),
+        (&[], "holds only what came before the capture failed"),
+    ] {
+        tool("ours-pro-powered-fault")
+            .args(["energy", "record", "--rate", "1k", "--out"])
+            .arg(&out)
+            .args(limit)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(
+                "the capture failed: the ADC overran",
+            ))
+            .stderr(predicate::str::contains(why));
+        let csv = std::fs::read_to_string(&out).unwrap();
+        assert!(csv.lines().count() > 500, "{}", csv.lines().count());
+    }
+}
+
 /// A capture keeps the rate and ranges it was started with, so a recording that names its own
 /// would be another one than was asked for.
 #[test]

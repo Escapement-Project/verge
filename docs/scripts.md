@@ -88,7 +88,7 @@ verge energy show run.tickwave --max-mean 300uA
 
 `show` exits with 4 if the average is over the limit, so you can tell that from a recording that
 went wrong. Both commands fail if nothing powered the board, so a supply left off doesn't pass as a
-very low current.
+very low current. `record` fails if it ended before the 60 seconds were over.
 
 verge doesn't overwrite a recording. Delete the old one first, or give each its own name.
 

@@ -56,6 +56,8 @@ compatibility.
 - Exporting over a file you chose to replace works. It said the file existed.
 - `verge energy record` fails if the voltage was 0 V from start to end, and says so if the Pro's
   supply is off. It used to report 0 J and succeed. `watch` says it on the screen.
+- `verge energy record` and `verge dio record` fail if the recording ended early, because the capture
+  failed or another program ended it. They said so and exited with 0.
 - `verge energy latest` and `total` fail if there is no capture to read.
 - Opening a recording in verge-gui while `verge`, or a second window, was still recording it cut the
   recording short, and nothing said so. verge-gui now leaves the file alone and tells you.

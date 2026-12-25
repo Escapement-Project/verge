@@ -78,6 +78,8 @@ pub struct Recorded {
     /// Pairs the sequence skipped: messages the probe dropped because nobody read them in time.
     pub lost: u64,
     pub reason: EndReason,
+    /// It ended before the limit, and nobody here asked it to.
+    pub cut_short: bool,
     /// The DIO pins the probe reported, each one's edges (DIO0 first), and how often it lost
     /// some.
     pub dio: u8,
@@ -244,6 +246,7 @@ fn stream<B: Bus, L: AuxLink>(
         writer.send(message)?;
     }
     drop(spinner);
+    let cut_short = !cancel.is_cancelled() && deadline.is_some_and(|at| bus.now() < at);
     let counts = reader.counts();
     let end = counts
         .end
@@ -252,6 +255,7 @@ fn stream<B: Bus, L: AuxLink>(
         total: counts.total,
         lost: counts.lost,
         reason: end.reason,
+        cut_short,
         dio: counts.pins,
         edges: counts.edges,
         edges_lost: counts.edge_losses,

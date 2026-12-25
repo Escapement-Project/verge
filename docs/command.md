@@ -416,6 +416,9 @@ with the same figures.
 says nothing. With `--dio` it succeeds, since the pins need no supply. `show` warns about such a
 recording, and fails if you asked for `--battery` or `--max-mean`.
 
+`record` also fails if the capture failed, or ended before the time you gave with `--for`. It keeps
+what it has recorded.
+
 ## Where releases come from
 
 verge takes Verge releases from `Escapement-Project/mculink-verge` on GitHub. Before it installs one

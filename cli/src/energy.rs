@@ -686,12 +686,19 @@ fn record<B: Bus>(
         ));
     }
     match unpowered {
-        None => Ok(()),
-        Some(why) if recorded.dio != 0 => {
-            tracing::warn!("{why}");
-            Ok(())
-        }
+        None => {}
+        Some(why) if recorded.dio != 0 => tracing::warn!("{why}"),
         Some(why) => bail!("{why}"),
+    }
+    match options.limit {
+        Some(limit) if recorded.cut_short => bail!(
+            "the recording ended before the {} you asked for",
+            humantime::format_duration(limit)
+        ),
+        _ if recorded.reason == EndReason::Failed => {
+            bail!("the recording holds only what came before the capture failed")
+        }
+        _ => Ok(()),
     }
 }
 
