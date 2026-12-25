@@ -6,8 +6,8 @@ use std::num::NonZeroUsize;
 use std::path::{Path as FsPath, PathBuf};
 
 use egui::{Color32, Margin, Stroke, Ui, vec2};
+use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{Pending, picker};
 use escapement_verge_probe::batch::{
     self, ArmError, Board, Filter, OursFilter, Record, RecordWriter, Settled, StockFilter, Tally,
 };
@@ -152,7 +152,7 @@ impl DoneList {
             .set_title("Save list")
             .set_file_name(format!("verge-batch-{}.csv", &today[..10]))
             .add_filter("CSV list", &["csv"]);
-        match picker::save_file(ctx, dialog) {
+        match crate::dialog::save_file(ctx, dialog) {
             Ok(dialog) => self.dialog = Some(dialog),
             Err(error) => {
                 self.saved = Some(Err(format!("The file dialog did not open: {error}")));

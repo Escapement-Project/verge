@@ -11,7 +11,7 @@ use crate::style::{self, Role, space, text};
 use crate::worker::{Backend, Request};
 use egui::{CornerRadius, Frame, Margin, ScrollArea, Stroke, Ui, vec2};
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{Pending, motion, picker};
+use escapement_tickwave_desktop::{Pending, motion};
 use escapement_tickwave_egui::view::spans::ChannelPlace;
 use escapement_tickwave_egui::view::{
     Answer, ChannelStatistics, MarkerCursor, Recording, Statistics,
@@ -2701,10 +2701,10 @@ impl Bench {
                 .set_title(title)
                 .set_file_name(&name)
                 .add_filter(title, &[extension]);
-            picker::save_file(ctx, dialog)
+            crate::dialog::save_file(ctx, dialog)
         };
         let asked = match &action {
-            FileAction::Open => picker::pick_file(
+            FileAction::Open => crate::dialog::pick_file(
                 ctx,
                 AsyncFileDialog::new().add_filter("tickwave recording", &["tickwave"]),
             ),

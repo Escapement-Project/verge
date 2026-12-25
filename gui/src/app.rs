@@ -8,7 +8,7 @@ use egui::{
     Color32, CornerRadius, Frame, Margin, ScrollArea, Stroke, Ui, ViewportCommand, pos2, vec2,
 };
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{FaceChoice, KeptFace, NIGHT, Pending, motion, picker};
+use escapement_tickwave_desktop::{FaceChoice, KeptFace, NIGHT, Pending, motion};
 use escapement_verge_probe::board::Board;
 use escapement_verge_probe::cache::Cache;
 use escapement_verge_probe::detect::{DENIED, Firmware, Guess, Hardware, Jumpered, State};
@@ -911,7 +911,7 @@ impl VergeApp {
             .set_title("Pick a firmware image")
             .add_filter("Firmware image", &["s19", "srec", "elf"])
             .add_filter("Any file", &["*"]);
-        match picker::pick_file(ctx, dialog) {
+        match crate::dialog::pick_file(ctx, dialog) {
             Ok(picker) => self.picker = Some(picker),
             Err(error) => {
                 tracing::error!("opening the file dialog: {error}");

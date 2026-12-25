@@ -6,6 +6,7 @@
 mod app;
 mod bench;
 mod bench_worker;
+mod dialog;
 mod glyph;
 mod log;
 mod mark;
