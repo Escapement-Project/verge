@@ -41,7 +41,7 @@ you plug things in again, so have your script read it from there each time.
 | verge exits with | It means |
 | --- | --- |
 | 0 | it worked |
-| 1 | it didn't, the answer to a question was no, or a batch left a probe to do |
+| 1 | it didn't, the answer to a question was no, or a batch left a probe that needs you |
 | 2 | it didn't understand the command |
 | 3 | the probe isn't running its firmware yet, and the message says what to do |
 | 4 | a recording's average current is over [the limit you set](#a-limit-on-the-current) |

@@ -409,8 +409,8 @@ graphs. If the last capture ended with a fault, `watch` shows its total, then st
 `show` reads a tickwave recording and needs no probe. It prints the length, the energy, the average
 and the peak. If the board sleeps and wakes, it adds what the board draws asleep and awake, and how
 often it wakes. If the DIO pins were recorded, each pin's edges and how much of the time it was high
-follow. [How wake-ups are found](energy.md#how-wake-ups-are-found) has the details. `record` ends
-with the same figures.
+follow. [How wake-ups are found](energy.md#how-wake-ups-are-found) has the details. `record` prints
+the figures for the current too, after it writes a tickwave recording.
 
 `record` fails if the voltage read 0 V throughout, because nothing fed your board and the current
 says nothing. With `--dio` it succeeds, since the pins need no supply. `show` warns about such a

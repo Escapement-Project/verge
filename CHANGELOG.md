@@ -12,13 +12,13 @@ compatibility.
 - `verge energy show FILE` says what a recording holds: the average current, the current asleep and
   awake, how often the board wakes and what each pin did. `--battery 220mAh` adds how long that
   lasts, and `--max-mean 250uA` ends with exit status 4 if the average is over it.
-- `verge energy record` ends with the same figures.
+- `verge energy record` ends with the figures for the current, if it wrote a tickwave recording.
 - `verge batch --record list.csv` writes a list of the finished probes for a spreadsheet. In
   verge-gui, "Save list…" on the Batch page does the same.
 - verge-gui notices when you plug a probe in or pull it out. The probe you had picked stays picked
   when it comes back.
-- Before Verge replaces NXP's firmware, `verge` and verge-gui say so, how to go back, and that the
-  serial number changes.
+- `verge update` and verge-gui's Probes page say when an update replaces NXP's firmware, how to go
+  back, and that the serial number changes.
 
 ### Changed
 
@@ -36,7 +36,8 @@ compatibility.
 - In verge-gui the figures come before calibration and the pins, and the list of recordings is under
   the graph. Start recording starts at the first press. What it does to the probe is written below
   it.
-- `verge update` asks once, before it downloads anything. It asked again before the flash.
+- `verge update` asks once, before it downloads anything. It asked again before the flash, and still
+  does if the probe can't say which board it is.
 - `verge batch` counts each probe once. It ends with status 1 and names the probes if any was skipped,
   failed or still has its jumper to come off. The record names the image that was flashed.
 - verge-gui's button says "Install Verge v0.3.0" over NXP's firmware, and "Go back to v0.3.0" on a
