@@ -41,7 +41,7 @@ you plug things in again, so have your script read it from there each time.
 | verge exits with | It means |
 | --- | --- |
 | 0 | it worked |
-| 1 | it didn't, or the answer to a question was no |
+| 1 | it didn't, the answer to a question was no, or a batch left a probe to do |
 | 2 | it didn't understand the command |
 | 3 | the probe isn't running its firmware yet, and the message says what to do |
 | 130 | Ctrl-C stopped an update or a question |
@@ -92,10 +92,14 @@ Ctrl-C when the box is empty.
 ```
 
 It takes the small probe unless you say `--board mcu-link-pro`. Probes with NXP firmware older than
-V3.122 are skipped, because they need [a jumper](help.md#update-with-the-jumper) first.
+V3.122 are skipped, because they need [a jumper](help.md#update-with-the-jumper) first. Fit it, plug
+the probe in again, and the batch takes it from there: it says when to take the jumper off.
 
-verge writes what happened to each probe to a file, one line of JSON for each. `--record lab.jsonl`
-picks its name. [The verge command](command.md) has the other options.
+At the end verge counts the probes, and names any that still need something.
+
+verge writes what happened to each probe to a file, as lines of JSON. For a list of the finished
+probes that opens in a spreadsheet, name a `.csv` file: `verge batch --record lab.csv`. [The verge
+command](command.md#batch) has the other options.
 
 ## Keep every probe on the same version
 

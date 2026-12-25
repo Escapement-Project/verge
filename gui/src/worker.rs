@@ -10,7 +10,6 @@ use std::path::PathBuf;
 
 use escapement_verge_probe::batch::{
     ArmError, Armed, Batch, Entry, Filter, Observer, Record, RecordWriter, Status, Tally,
-    open_record,
 };
 use escapement_verge_probe::board::Board;
 use escapement_verge_probe::dap::EntryError;
@@ -623,7 +622,7 @@ fn run_batch<B: Bus + Sync, H: Http + Clone + Send + 'static>(
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("making the record file's directory {}: {e}", dir.display()))?;
     }
-    let file = open_record(record)
+    let writer = RecordWriter::open(record)
         .map_err(|e| format!("opening the record file {}: {e}", record.display()))?;
     forward.send(Event::Batch(BatchEvent::Armed {
         name: armed.name.clone(),
@@ -642,7 +641,7 @@ fn run_batch<B: Bus + Sync, H: Http + Clone + Send + 'static>(
     .map_err(|error| arm_error(&error))?;
     let mut observer = BatchForward {
         forward,
-        record: RecordWriter::new(std::io::BufWriter::new(file)),
+        record: writer,
         record_error: None,
         stop: stop.clone(),
     };

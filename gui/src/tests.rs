@@ -680,6 +680,7 @@ fn pictures() {
                 firmware_before: before.into(),
                 serial_after: after.map(|_| "CJ3E7A91C2".to_owned()),
                 firmware_after: after.map(str::to_owned),
+                image: after.map(|_| "release v0.3.0".to_owned()),
                 result,
                 reason: reason.map(str::to_owned),
                 seconds: after.map(|_| 4.7),
@@ -702,6 +703,14 @@ fn pictures() {
             None,
         ));
         manual.queued.push_back(record("1-4", "QK7RM2VTX8D45", "NXP's firmware V3.108", None, escapement_verge_probe::batch::Settled::Skipped, Some("needs the ISP jumper. NXP's firmware V3.108 has no jumper-free update. NXP added it in V3.122.")));
+        manual.queued.push_back(record(
+            "1-6",
+            "QK7RM2VTX8D46",
+            "NXP's firmware V3.108",
+            None,
+            escapement_verge_probe::batch::Settled::JumperFitted,
+            Some("flashed. Unplug it, take the jumper off and plug it in again at the same port"),
+        ));
         manual
             .queued
             .push_back(Event::Batch(BatchEvent::Starting("1-2".into())));
@@ -1169,6 +1178,7 @@ fn pictures_of_the_fix_round(
                     firmware_before: "NXP's firmware V3.172".into(),
                     serial_after: Some(format!("CJ3E7A91{k:02}")),
                     firmware_after: Some("Verge, build v0.3.0".into()),
+                    image: None,
                     result: escapement_verge_probe::batch::Settled::Updated,
                     reason: None,
                     seconds: Some(4.7),
@@ -1617,10 +1627,7 @@ fn a_batch_that_takes_units_in_isp_mode_says_it_may_not_be_flashing_an_mculink()
     let mut h = harness(app);
     until(&mut h, "Update to v0.3.0");
     press(&mut h, "Batch");
-    press(
-        &mut h,
-        "Probes that arrive in ISP mode, as after fitting the jumper",
-    );
+    press(&mut h, "Any probe that arrives in ISP mode");
     press(&mut h, "Arm batch");
     h.get_by_label_contains(&format!(
         "In ISP mode an MCU-Link looks like any other LPC55S69 board. {DOWNLOAD}"
@@ -1628,6 +1635,99 @@ fn a_batch_that_takes_units_in_isp_mode_says_it_may_not_be_flashing_an_mculink()
     h.get_by_label_contains(
         "and flash it onto every standalone MCU-Link running NXP's firmware or Verge older than the image or in ISP mode",
     );
+}
+
+/// A record line, for the batch views.
+fn batch_record(
+    port: &str,
+    result: escapement_verge_probe::batch::Settled,
+    reason: Option<&str>,
+) -> Event {
+    use escapement_verge_probe::batch::{Record, Settled};
+    let updated = result == Settled::Updated;
+    Event::Batch(BatchEvent::Record(Box::new(Record {
+        time: "2026-10-20T14:26:08Z".into(),
+        port: port.into(),
+        serial_before: Some(format!("QK-{port}")),
+        firmware_before: "NXP's firmware V3.108".into(),
+        serial_after: updated.then(|| format!("EV-{port}")),
+        firmware_after: updated.then(|| "Verge, build v0.3.0".into()),
+        image: updated.then(|| "release v0.3.0".into()),
+        result,
+        reason: reason.map(str::to_owned),
+        seconds: None,
+    })))
+}
+
+/// The window says a finished probe is up to date, and how to take one in ISP mode, in its own
+/// words rather than the record file's.
+#[test]
+fn a_batch_row_uses_the_windows_words() {
+    use escapement_verge_probe::batch::{NOT_ASKED_INTO_ISP, Settled};
+    let (app, backend) = manual_app("ours", true);
+    let mut h = harness(app);
+    until(&mut h, "Update to v0.3.0");
+    press(&mut h, "Batch");
+    press(&mut h, "Arm batch");
+    press(&mut h, "Confirm");
+    backend.lock().unwrap().queued.extend([
+        batch_record("1-1", Settled::Current, None),
+        batch_record("1-2", Settled::Skipped, Some(NOT_ASKED_INTO_ISP)),
+    ]);
+    until(&mut h, "Up to date");
+    h.get_by_label_contains("with \"Any probe that arrives in ISP mode\" ticked");
+    assert!(h.query_by_label_contains("--take").is_none());
+}
+
+/// The list holds what was finished in every batch since the app opened, and stays on the page
+/// between them.
+#[test]
+fn the_list_of_finished_probes_spans_batches() {
+    use escapement_verge_probe::batch::{Settled, Tally};
+    let dir = record_dir("list");
+    let path = dir.join("list.csv");
+    let (app, backend) = manual_app("ours", true);
+    let mut h = harness(app);
+    until(&mut h, "Update to v0.3.0");
+    press(&mut h, "Batch");
+    assert!(h.query_by_label("Save list…").is_none());
+    for (port, result) in [("1-1", Settled::Updated), ("1-2", Settled::Current)] {
+        press(&mut h, "Arm batch");
+        press(&mut h, "Confirm");
+        let queue = |events: Vec<Event>| backend.lock().unwrap().queued.extend(events);
+        let skipped = batch_record("1-9", Settled::Skipped, Some("needs the ISP jumper"));
+        queue(vec![skipped]);
+        until(&mut h, "Needs the ISP jumper.");
+        if result == Settled::Updated {
+            assert!(h.query_by_label("Save list…").is_none(), "nothing is done");
+        }
+        queue(vec![
+            batch_record(port, result, None),
+            Event::Batch(BatchEvent::Ended(Ok(Tally::default()))),
+        ]);
+        until(&mut h, "Ended");
+        h.get_by_label("Save list…");
+        press(&mut h, "Back");
+    }
+    h.get_by_label("Save list…");
+    let ctx = h.ctx.clone();
+    h.state_mut().answer_save(&ctx, None);
+    h.run_steps(5);
+    h.get_by_label_contains("Every probe finished since the app opened");
+    h.state_mut().answer_save(&ctx, Some(path.clone()));
+    until(&mut h, &format!("Saved to {}", path.display()));
+    let text = std::fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines[0].starts_with("time,port,serial_before,"), "{text}");
+    assert!(lines[1].contains("1-1,QK-1-1,"), "{text}");
+    assert!(lines[2].contains("1-2,QK-1-2,"), "{text}");
+
+    // A folder that is not there.
+    let lost = dir.join("gone").join("list.csv");
+    h.state_mut().answer_save(&ctx, Some(lost));
+    until_contains(&mut h, "Saving ");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -3352,6 +3452,7 @@ fn a_running_batch_keeps_stop_above_its_records() {
                     firmware_before: "NXP's firmware V3.172".into(),
                     serial_after: None,
                     firmware_after: None,
+                    image: None,
                     result: escapement_verge_probe::batch::Settled::Current,
                     reason: None,
                     seconds: None,
@@ -3406,6 +3507,7 @@ fn a_batch_record_says_its_reason_as_a_sentence() {
                     firmware_before: "NXP's firmware V3.172".into(),
                     serial_after: after.map(Into::into),
                     firmware_after: after.map(|_| "Verge, build v0.3.0".into()),
+                    image: None,
                     result,
                     reason: reason.map(Into::into),
                     seconds: None,

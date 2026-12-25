@@ -35,6 +35,10 @@ it's about.
 
 Stop takes no new probes. The one being updated finishes, unless you also press Cancel the probe
 under way. If a probe fails and stays in ISP mode, stop the batch and flash that one under Probes.
+
+Save list… writes a CSV file for a spreadsheet, with one line for each probe finished since you
+opened the app, whichever batch it was in.
+
 The record of each batch goes in the app's data folder unless you pick another place:
 
 | Computer | The data folder |

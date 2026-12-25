@@ -555,7 +555,11 @@ fn a_batch_updates_each_unit_as_it_arrives_and_records_it() {
         .args(["batch", "--yes", "--count", "3", "--record"])
         .arg(&record)
         .assert()
-        .success()
+        // One is left needing its jumper, and the batch names it.
+        .code(1)
+        .stderr(predicate::str::contains(
+            "1 probe not done: QK7RM2VTX8D45 at 1-4 (skipped)",
+        ))
         .stdout(predicate::str::contains(
             "Batch done: 3 updated, 1 current, 1 skipped, 0 failed, 0 waiting.",
         ))
@@ -591,6 +595,60 @@ fn a_batch_updates_each_unit_as_it_arrives_and_records_it() {
             "1-5 updated"
         ]
     );
+}
+
+/// A probe skipped for its jumper is taken once it is fitted, and done once it is off again.
+#[test]
+fn a_batch_sees_a_probe_through_its_jumper() {
+    let record = temp_record("jumper");
+    tool("arrivals-jumper")
+        .args(["batch", "--yes", "--count", "1", "--record"])
+        .arg(&record)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("SKIPPED: needs the ISP jumper"))
+        .stdout(predicate::str::is_match(
+            r"JUMPER-FITTED in [\d.]+ s: flashed\. Unplug it, take the jumper off and plug it in again",
+        ).unwrap())
+        .stdout(predicate::str::contains(
+            "Batch done: 1 updated, 0 current, 0 skipped, 0 failed, 0 waiting.",
+        ));
+    let text = std::fs::read_to_string(&record).unwrap();
+    std::fs::remove_file(&record).unwrap();
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let results: Vec<&str> = lines
+        .iter()
+        .map(|l| l["result"].as_str().unwrap())
+        .collect();
+    assert_eq!(results, ["skipped", "jumper-fitted", "updated"]);
+    let done = &lines[2];
+    assert_eq!(done["serial_before"], lines[0]["serial_before"]);
+    assert_eq!(done["firmware_before"], "NXP's firmware V3.108");
+    assert_eq!(done["firmware_after"], "Verge, build v0.3.0");
+    assert_eq!(done["image"], "release v0.3.0 (mculink-verge-v0.3.0.s19)");
+}
+
+/// A record file named `.csv` is a list of the finished probes, for a spreadsheet.
+#[test]
+fn a_csv_record_lists_the_finished_probes() {
+    let record = temp_record("list").with_extension("csv");
+    tool("arrivals")
+        .args(["batch", "--yes", "--count", "3", "--record"])
+        .arg(&record)
+        .assert()
+        .code(1);
+    let text = std::fs::read_to_string(&record).unwrap();
+    std::fs::remove_file(&record).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].starts_with("time,port,serial_before,"), "{text}");
+    let ports: Vec<&str> = lines[1..]
+        .iter()
+        .map(|line| line.split(',').nth(1).unwrap())
+        .collect();
+    assert_eq!(ports, ["1-1", "1-3", "1-2", "1-5"], "{text}");
 }
 
 #[test]

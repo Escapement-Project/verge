@@ -203,7 +203,8 @@ fn a_stopped_batch_tallies_its_failures() {
         rest.contains("Batch stopped: 0 updated, 0 current, 0 skipped, 1 failed, 0 waiting."),
         "{rest}"
     );
-    assert!(rest.contains("1 probe failed; the record file"), "{rest}");
+    assert!(rest.contains("1 probe not done: QK"), "{rest}");
+    assert!(rest.contains("(failed)"), "{rest}");
     std::fs::remove_file(&record).unwrap();
 }
 

@@ -6,8 +6,10 @@ use std::num::NonZeroUsize;
 use std::path::{Path as FsPath, PathBuf};
 
 use egui::{Color32, Margin, Stroke, Ui, vec2};
+use escapement_tickwave_desktop::rfd::AsyncFileDialog;
+use escapement_tickwave_desktop::{Pending, picker};
 use escapement_verge_probe::batch::{
-    self, ArmError, Board, Filter, OursFilter, Record, Settled, StockFilter, Tally,
+    self, ArmError, Board, Filter, OursFilter, Record, RecordWriter, Settled, StockFilter, Tally,
 };
 use escapement_verge_probe::paths::ISP_IDENTITY_WARNING;
 use escapement_verge_probe::progress::{Cancel, Unit as StepUnit};
@@ -30,6 +32,8 @@ fn record_path(dir: &FsPath) -> String {
         .display()
         .to_string()
 }
+
+const TAKE_ISP: &str = "Any probe that arrives in ISP mode";
 
 /// What the user chooses before arming.
 pub(in crate::app) struct BatchForm {
@@ -126,6 +130,86 @@ impl BatchForm {
     }
 }
 
+/// The probes finished since the app opened, in every batch, and the dialog that saves them.
+#[derive(Default)]
+pub(in crate::app) struct DoneList {
+    records: Vec<Record>,
+    dialog: Option<Pending<Option<PathBuf>>>,
+    /// Where the last save went, or why it failed.
+    saved: Option<Result<PathBuf, String>>,
+}
+
+impl DoneList {
+    pub(in crate::app) fn add(&mut self, record: &Record) {
+        if record.result.is_done() {
+            self.records.push(record.clone());
+        }
+    }
+
+    fn ask(&mut self, ctx: &egui::Context) {
+        let today = humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string();
+        let dialog = AsyncFileDialog::new()
+            .set_title("Save list")
+            .set_file_name(format!("verge-batch-{}.csv", &today[..10]))
+            .add_filter("CSV list", &["csv"]);
+        match picker::save_file(ctx, dialog) {
+            Ok(dialog) => self.dialog = Some(dialog),
+            Err(error) => {
+                self.saved = Some(Err(format!("The file dialog did not open: {error}")));
+            }
+        }
+    }
+
+    /// Stands for the open file dialog, which gives `answer`.
+    #[cfg(test)]
+    pub(in crate::app) fn answer(&mut self, ctx: &egui::Context, answer: Option<PathBuf>) {
+        self.dialog = Some(Pending::spawn(ctx, "file dialog", move || answer).unwrap());
+    }
+
+    /// Saves the list once the dialog is answered.
+    pub(in crate::app) fn poll(&mut self) {
+        let Some(answer) = self.dialog.as_ref().and_then(Pending::poll) else {
+            return;
+        };
+        self.dialog = None;
+        if let Ok(Some(path)) = answer {
+            self.saved = Some(match self.save(&path) {
+                Ok(()) => Ok(path),
+                Err(error) => Err(format!("Saving {} failed: {error}", path.display())),
+            });
+        }
+    }
+
+    fn save(&self, path: &FsPath) -> std::io::Result<()> {
+        let mut list = RecordWriter::list(std::fs::File::create(path)?);
+        for record in &self.records {
+            list.write(record)?;
+        }
+        Ok(())
+    }
+
+    fn show(&mut self, ui: &mut Ui) {
+        if self.records.is_empty() {
+            return;
+        }
+        let face = style::face(ui.ctx());
+        ui.horizontal(|ui| {
+            if outline(ui, "Save list…", self.dialog.is_none()).clicked() {
+                self.ask(ui.ctx());
+            }
+            let words = match &self.saved {
+                Some(Ok(path)) => format!("Saved to {}", path.display()),
+                _ => "Every probe finished since the app opened, as a CSV file".to_owned(),
+            };
+            wrapping(ui, text(Role::Body, words).color(face.ink_2));
+        });
+        if let Some(Err(error)) = &self.saved {
+            edged(ui, Status::Fault, error);
+        }
+        ui.add_space(space::M);
+    }
+}
+
 /// The part of the form a reason not to arm is about.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
@@ -207,6 +291,24 @@ impl BatchRun {
             }
         }
     }
+}
+
+/// A record's result, in the window's words.
+fn result_words(result: Settled) -> String {
+    match result {
+        Settled::Current => "Up to date".to_owned(),
+        other => sentence_case(other.as_str()),
+    }
+}
+
+/// A record's reason, in the window's words: the library names the command's option.
+fn reason_words(reason: &str) -> String {
+    if reason == batch::NOT_ASKED_INTO_ISP {
+        return format!(
+            "In ISP mode, where every board looks the same. To take it, stop the batch and arm one with \"{TAKE_ISP}\" ticked."
+        );
+    }
+    sentence(reason)
 }
 
 /// A result's glyph, its chip and the colour of its words, the same family as the unit view's.
@@ -344,6 +446,7 @@ impl VergeApp {
             );
         });
         ui.add_space(space::M);
+        self.done.show(ui);
         self.image_choice(ui, None);
         note(ui, Field::Image);
         ui.add_space(space::S);
@@ -373,14 +476,7 @@ impl VergeApp {
                     );
                 });
             });
-            ui.checkbox(
-                &mut form.isp,
-                text(
-                    Role::Body,
-                    "Probes that arrive in ISP mode, as after fitting the jumper",
-                )
-                .color(face.ink),
-            );
+            ui.checkbox(&mut form.isp, text(Role::Body, TAKE_ISP).color(face.ink));
             ui.checkbox(
                 &mut form.attached,
                 text(
@@ -425,7 +521,7 @@ impl VergeApp {
             );
             wrapping(
                 ui,
-                text(Role::Body, "One JSON line per probe: when, its port and serial, the firmware before and after, and the result.")
+                text(Role::Body, "One JSON line for each thing that happens to a probe. With a name ending in .csv, a list with one line per finished probe.")
                     .color(face.ink_2),
             );
         });
@@ -690,6 +786,10 @@ impl VergeApp {
             });
         }
         ui.add_space(space::M);
+        self.done.show(ui);
+        let Some(run) = self.batch() else {
+            return;
+        };
         if run.records.is_empty() {
             label(ui, "No probe yet");
         }
@@ -715,12 +815,10 @@ impl VergeApp {
                             None => record.firmware_before.clone(),
                         };
                         ui.label(text(Role::Code, firmware).color(face.ink_2));
-                        ui.label(
-                            text(Role::Label, sentence_case(record.result.as_str())).color(tint),
-                        );
+                        ui.label(text(Role::Label, result_words(record.result)).color(tint));
                     });
                     if let Some(reason) = &record.reason {
-                        wrapping(ui, text(Role::Body, sentence(reason)).color(face.ink_2));
+                        wrapping(ui, text(Role::Body, reason_words(reason)).color(face.ink_2));
                     }
                 });
         }

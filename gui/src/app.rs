@@ -30,7 +30,7 @@ use crate::worker::{
 
 mod batch;
 
-use batch::{BatchForm, BatchRun};
+use batch::{BatchForm, BatchRun, DoneList};
 
 /// What the window is started with.
 pub struct Config {
@@ -224,6 +224,7 @@ pub struct VergeApp {
     view: View,
     batch_form: BatchForm,
     last_batch: Option<BatchRun>,
+    done: DoneList,
     bench: crate::bench::Bench,
     mark: style::Mark,
     /// Since when nothing has been attached, which times the waiting mark's loop.
@@ -632,6 +633,7 @@ impl VergeApp {
             view: View::Units,
             batch_form,
             last_batch: None,
+            done: DoneList::default(),
             bench,
             mark: style::Mark::default(),
             waiting_since: None,
@@ -648,6 +650,12 @@ impl VergeApp {
     #[cfg(test)]
     pub(crate) fn bench_mut(&mut self) -> &mut crate::bench::Bench {
         &mut self.bench
+    }
+
+    /// Answers the dialog that saves the list of finished probes.
+    #[cfg(test)]
+    pub(crate) fn answer_save(&mut self, ctx: &egui::Context, answer: Option<PathBuf>) {
+        self.done.answer(ctx, answer);
     }
 
     /// Stands for the open file dialog, which `answer` ends.
@@ -831,6 +839,9 @@ impl VergeApp {
             return;
         };
         let ended = matches!(event, BatchEvent::Ended(_));
+        if let BatchEvent::Record(record) = &event {
+            self.done.add(record);
+        }
         run.handle(event, now);
         if ended {
             if let Operation::Batch(run) = std::mem::take(&mut self.operation) {
@@ -1149,6 +1160,7 @@ impl VergeApp {
             self.close_pending = false;
         }
         self.poll_picker();
+        self.done.poll();
 
         if ctx.input(|i| i.viewport().close_requested()) && self.busy() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);

@@ -40,7 +40,7 @@ Pro needs no serial. `list` and `release` show only the probe `--serial` names.
 | status | what it means |
 | --- | --- |
 | 0 | it worked |
-| 1 | it failed, or the answer to its question was no |
+| 1 | it failed, the answer to its question was no, or a batch ended with a probe [still to do](#batch) |
 | 2 | verge could not read the command line |
 | 3 | the probe came back in ISP mode after a flash or a reset, so it does not run an image yet; the message says what to do |
 | 4 | the average current is over the limit `verge energy show --max-mean` was given |
@@ -168,18 +168,26 @@ does, and:
 
 | option | what it does |
 | --- | --- |
-| `--take KINDS` | which probes to update: `stock` for NXP's firmware, `verge` and `isp`. The default is `stock,verge` |
+| `--take KINDS` | which probes to update: `stock` for NXP's firmware, `verge`, and `isp` for any probe in ISP mode. The default is `stock,verge` |
 | `--verge-any` | takes every build of Verge. Without it, a batch takes only builds older than the image, and those with no version. NXP's firmware and local files have no release version to compare, so with those, either add this or leave `verge` out of `--take` |
 | `--stock-below VERSION` | takes only NXP firmware older than this |
 | `--board BOARD` | `mcu-link`, the default, or `mcu-link-pro`. A probe in ISP mode can't say which it is, so `--take isp` takes any |
 | `--include-attached` | also takes the probes already plugged in |
-| `--count N` | stops after N successful updates. Skipped and failed probes don't count |
-| `--record FILE` | where to write the record. The default is `verge-batch-<time>.jsonl` in the current folder, and a file that exists is added to |
+| `--count N` | stops after N successful updates. Skipped and failed probes don't count, and one flashed with its jumper fitted counts once it's back without it |
+| `--record FILE` | where to write the record. The default is `verge-batch-<time>.jsonl` in the current folder, and a file that exists is added to. A name ending in `.csv` gets [a list](#the-record) instead |
 
 Updates run one at a time, in the order the probes arrived. Each is handled once each time it's
 plugged in, and a failure doesn't stop the rest. A probe that already runs the image is left alone,
 and one running NXP's V2.x firmware is left out. A finished probe blinks its lights until you unplug
 it or the batch ends.
+
+A probe that needs [the ISP jumper](help.md#update-with-the-jumper) is skipped, and the batch says
+so. Unplug it, fit the jumper and plug it in again, into any port. The batch flashes it, then asks
+you to unplug it, take the jumper off and plug it in again at the same port. Once it's unplugged,
+other probes get their turn. It's done when it's back and running the new firmware.
+
+A probe in ISP mode that the batch didn't ask for is refused, because in ISP mode any board with the
+same chip looks alike. `--take isp` takes those too.
 
 If a probe doesn't come back after its update, the batch carries on. Should it turn up later with
 its old firmware, it gets one more try.
@@ -189,18 +197,32 @@ it couldn't tell the two apart. It says so, and carries on once you unplug that 
 message has the `verge isp flash` command with the batch's image.
 
 Ctrl-C stops taking new probes and lets the current update finish. A second one stops that update at
-its next safe point, and a third quits at once. The batch exits with an error if any probe failed.
-If it can't write the record, it finishes the current update and stops.
+its next safe point, and a third quits at once. If it can't write the record, it finishes the
+current update and stops.
+
+The batch exits with status 1 if it leaves a probe that was skipped or failed, or whose jumper still
+has to come off, and names each one.
+
+### The record
 
 The record has one JSON object per line:
 
 ```text
-{"time":"2026-10-20T14:34:58Z","port":"1-1","serial_before":"QK7RM2VTX8D41","firmware_before":"NXP's firmware V3.172","serial_after":"EV3E7A91C2","firmware_after":"Verge, build v0.3.0","result":"updated","reason":null,"seconds":4.6795}
+{"time":"2026-10-20T14:34:58Z","port":"1-1","serial_before":"QK7RM2VTX8D41","firmware_before":"NXP's firmware V3.172","serial_after":"EV3E7A91C2","firmware_after":"Verge, build v0.3.0","image":"release v0.3.0 (mculink-verge-v0.3.0.s19)","result":"updated","reason":null,"seconds":4.6795}
 ```
 
 `result` is `updated`, `current`, `skipped`, `failed`, `waiting`, `jumper-fitted` or
-`not-restarted`, and `reason` explains it where there's something to explain. One probe can have
-several lines.
+`not-restarted`, and `reason` explains it where there's something to explain. `image` is there when
+the image was written, even if only in part.
+
+One probe can have several lines. One that needed the jumper has a line for being skipped, one for
+being flashed and one for being done. The last one has its serial and firmware from before the
+jumper, but only if no other probe could have been the one plugged in. If several were waiting for
+their jumper at once, or with `--take isp`, `serial_before` is null and `firmware_before` says it was
+in ISP mode.
+
+A file named `.csv` is a list to open in a spreadsheet: a header, then one line for each probe that
+was updated or up to date already, with the same columns. Its serial is under `serial_after`.
 
 ## `isp`
 

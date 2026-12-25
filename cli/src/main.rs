@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
 use clap::{ArgAction, Args, Parser, Subcommand};
 use escapement_verge_probe::batch::{
     ArmError, Armed, Batch, Board, Entry, Filter, Observer, OursFilter, Record, RecordWriter,
-    StockFilter, Tally, open_record,
+    StockFilter, Tally,
 };
 use escapement_verge_probe::board;
 use escapement_verge_probe::cache::Cache;
@@ -66,7 +66,8 @@ Examples:
 /// later, or daplink-rs restarts into its bootloader when asked, so it needs no jumper. Anything
 /// else needs the ISP jumper, fitted before it is plugged in.
 ///
-/// Exit status: 0 when it worked; 1 when it failed or the answer was no; 2 for a command line it
+/// Exit status: 0 when it worked; 1 when it failed, the answer was no, or a batch ended with a
+/// probe skipped, failed or still to have its jumper taken off; 2 for a command line it
 /// could not read; 3 when the probe came back in ISP mode after a flash or a reset, so it does
 /// not run an image yet; 4 when a recording's average is over `energy show --max-mean`; 130 when
 /// Ctrl-C stopped an update or a question. Ctrl-C that ends a recording, a watch or a batch the
@@ -160,6 +161,13 @@ enum Command {
     /// one after another or several on a hub. Each finished probe blinks so you can tell which to
     /// unplug. Ctrl-C stops taking new probes; the one under way finishes. Every probe gets a line
     /// in the record file.
+    ///
+    /// A probe that needs the ISP jumper is skipped, saying so. Fit the jumper and plug the probe in
+    /// again: the batch flashes it, then waits for it to come back without the jumper, and updates
+    /// others meanwhile.
+    ///
+    /// Exits with status 1, naming the probes, if any was skipped or failed, or still has to have
+    /// its jumper taken off.
     Batch(BatchArgs),
     /// Work with a probe's ROM bootloader, ISP mode: enter it, flash, reset out of it, ask it.
     #[command(subcommand)]
@@ -342,7 +350,8 @@ enum BoardArg {
 struct BatchArgs {
     #[command(flatten)]
     source: Source,
-    /// Which probes to take, as `stock,verge`.
+    /// Which probes to take, as `stock,verge`. `isp` takes any probe in ISP mode; without it, only
+    /// one the batch told you to fit the jumper on.
     #[arg(
         long,
         value_enum,
@@ -365,10 +374,12 @@ struct BatchArgs {
     /// The board to take.
     #[arg(long, value_enum, ignore_case = true, default_value_t = BoardArg::McuLink)]
     board: BoardArg,
-    /// Stop once this many probes are updated.
+    /// Stop once this many probes are updated. One flashed with its jumper fitted counts once it is
+    /// back without it.
     #[arg(long, value_name = "N", value_parser = parse_count)]
     count: Option<NonZeroUsize>,
-    /// The record file: one JSON line per probe. Defaults to verge-batch-<time>.jsonl here.
+    /// The record file: a JSON line for each thing that happened to a probe, or, where the name ends
+    /// in .csv, a list with one line per finished probe. Defaults to verge-batch-<time>.jsonl here.
     #[arg(long, value_name = "FILE")]
     record: Option<PathBuf>,
     /// Arm without asking first.
@@ -1359,6 +1370,7 @@ impl Observer for BatchOutput {
             (tally.current, "current"),
             (tally.skipped, "skipped"),
             (tally.failed, "failed"),
+            (tally.waiting, "not finished"),
         ];
         let said: Vec<String> = counts
             .iter()
@@ -1499,12 +1511,12 @@ fn batch<B: Bus + Sync, H: Http>(
     if !asked {
         confirm(&lead, &question(&format!("Flash {name}")), args.yes)?;
     }
-    let file = open_record(&path)
+    let record = RecordWriter::open(&path)
         .with_context(|| format!("opening the record file {}", path.display()))?;
     let mut output = BatchOutput {
         bars: Bars::default(),
         idle: None,
-        record: RecordWriter::new(std::io::BufWriter::new(file)),
+        record,
         record_error: None,
         output_error: None,
         stop: stop.clone(),
@@ -1536,11 +1548,12 @@ fn batch<B: Bus + Sync, H: Http>(
         "done"
     };
     output.line(format_args!("Batch {ended}: {tally}."));
-    if tally.failed > 0 {
+    let undone = batch.undone();
+    if !undone.is_empty() {
         bail!(
-            "{} failed; the record file {} says why",
-            count(tally.failed, "probe"),
-            path.display()
+            "{} not done: {}",
+            count(undone.len(), "probe"),
+            undone.join(", ")
         );
     }
     match output.output_error {
