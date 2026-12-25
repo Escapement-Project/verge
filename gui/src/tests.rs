@@ -203,7 +203,7 @@ fn a_recording_with_the_supply_off_says_so() {
     assert!(h.query_by_label_contains(NOTHING).is_none());
     press(&mut h, "Start recording");
     until_contains(&mut h, NOTHING);
-    h.get_by_label_contains("turn it on under Target supply");
+    h.get_by_label_contains("Turn it on under Target supply, then record again");
     press(&mut h, "Turn on");
     for _ in 0..1000 {
         h.step();

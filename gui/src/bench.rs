@@ -2408,10 +2408,13 @@ impl Bench {
                  nothing."
             }
             Some(status) if status.target_power && !status.supply => {
-                "It reads 0 V. Nothing feeds your board, so its current says nothing. The Pro's \
-                 own supply is off: turn it on under Target supply."
+                "It reads 0 V. Nothing feeds your board, and the Pro's own supply is off. Turn it \
+                 on under Target supply, then record again: the averages count the time before too."
             }
-            _ => "It reads 0 V. Nothing feeds your board through J9, so its current says nothing.",
+            _ => {
+                "It reads 0 V. Nothing feeds your board through J9. Once something does, record \
+                 again: the averages count the time before too."
+            }
         })
     }
 
