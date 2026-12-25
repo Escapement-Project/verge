@@ -135,6 +135,30 @@ fn list_is_the_default() {
 }
 
 #[test]
+fn list_names_each_probes_serial_ports() {
+    let run = tool("ours-pro-and-plain").arg("list").assert().success();
+    let text = String::from_utf8_lossy(&run.get_output().stdout).into_owned();
+    let ports: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("serial port"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        ports,
+        [
+            "/dev/ttyACM0, on J19",
+            "/dev/ttyACM1, on J26",
+            "/dev/ttyACM2"
+        ]
+    );
+    tool("isp")
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("serial port").not());
+}
+
+#[test]
 fn jlink_is_listed_with_the_isp_jumper_path() {
     tool("jlink")
         .args(["--serial", "001060000001", "list"])

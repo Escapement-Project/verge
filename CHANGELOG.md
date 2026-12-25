@@ -7,6 +7,10 @@ compatibility.
 
 ## [Unreleased]
 
+### Added
+
+- `verge list` and verge-gui name each probe's serial ports and, on a Pro, the connector each is on.
+
 ### Fixed
 
 - verge-gui keeps recording while the disk stalls. A stall of about a second used to end the

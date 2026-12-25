@@ -1899,6 +1899,24 @@ impl VergeApp {
                 facts.extend(identity.protocol.as_ref().map(|p| format!("CMSIS-DAP {p}")));
             }
             wrapping(ui, text(Role::Code, facts.join(" · ")).color(ink));
+            let ports: Vec<String> = unit
+                .named_serial_ports()
+                .map(|(port, connector)| match connector {
+                    Some(connector) => format!("{} on {connector}", port.path),
+                    None => port.path.clone(),
+                })
+                .collect();
+            if !ports.is_empty() {
+                let label = if ports.len() == 1 {
+                    "Serial port"
+                } else {
+                    "Serial ports"
+                };
+                wrapping(
+                    ui,
+                    text(Role::Code, format!("{label} {}", ports.join(" · "))).color(ink),
+                );
+            }
         });
     }
 

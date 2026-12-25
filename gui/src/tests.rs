@@ -502,6 +502,23 @@ fn every_fills_words_read_on_it() {
 
 /// Renders the window's states to PNG for a person to look at. Needs a GPU adapter.
 ///
+#[test]
+fn a_probe_shows_its_serial_ports() {
+    let (app, _backend) = manual_app("ours-pro", false);
+    let mut h = harness(app);
+    until(
+        &mut h,
+        "Serial ports /dev/ttyACM0 on J19 · /dev/ttyACM1 on J26",
+    );
+    let (app, _backend) = manual_app("ours", false);
+    let mut h = harness(app);
+    until(&mut h, "Serial port /dev/ttyACM0");
+    let (app, _backend) = manual_app("isp", false);
+    let mut h = harness(app);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Serial port").is_none());
+}
+
 /// `VERGE_GUI_SHOTS=<dir> cargo test -p escapement-verge-gui pictures -- --ignored`
 #[test]
 #[ignore = "renders with wgpu into $VERGE_GUI_SHOTS"]

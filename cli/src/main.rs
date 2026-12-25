@@ -850,6 +850,10 @@ fn list<B: Bus>(bus: &B, verbose: bool, serial: Option<&str>) -> Result<()> {
             _ => unit.hardware().name(),
         };
         row("board", &board)?;
+        for (port, connector) in unit.named_serial_ports() {
+            let on = connector.map_or_else(String::new, |connector| format!(", on {connector}"));
+            row("serial port", &format!("{}{on}", port.path))?;
+        }
         if verbose {
             if let State::Probe { identity, .. } = &unit.state {
                 let field = |name: &str, value: Option<&str>| row(name, value.unwrap_or("-"));

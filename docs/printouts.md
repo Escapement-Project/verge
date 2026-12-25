@@ -31,16 +31,9 @@ If your board doesn't run at 3.3 V, the probe needs to know its voltage. The sma
 from the debug cable, so leave that connected. On the Pro, connect J19 pin 14 to your board's
 supply.
 
-Now find the port on your computer:
-
-| Your computer | The port |
-| --- | --- |
-| Windows | a COM port, under Ports in Device Manager |
-| Mac | `/dev/cu.usbmodem` and some digits |
-| Linux | `/dev/ttyACM0`, or a higher number if you have other devices |
-
-Open it in any serial terminal, such as PuTTY, at the speed your program uses. On Linux or a Mac,
-this will do:
+`verge list` names the port on your computer. It looks like `COM5` on Windows,
+`/dev/cu.usbmodem1101` on a Mac and `/dev/ttyACM0` on Linux. Open it in any serial terminal, such as
+PuTTY, at the speed your program uses. On Linux or a Mac, this will do:
 
 ```
 screen /dev/ttyACM0 115200
@@ -49,9 +42,9 @@ screen /dev/ttyACM0 115200
 If Linux says permission denied, add yourself to the group that owns the port and log in again. It's
 `dialout` on Debian and Ubuntu, and `uucp` on Arch.
 
-The Pro has a second serial port, on J26, so you may see two. J19's usually comes first. J26 works
-at 3.3 V only: your board's TX goes to pin 4, its RX to pin 5 and its GND to pin 1. NXP's manual has
-pins 4 and 5 the other way round.
+The Pro has a second serial port, on J26, and `verge list` says which is which. J26 works at 3.3 V
+only: your board's TX goes to pin 4, its RX to pin 5 and its GND to pin 1. NXP's manual has pins 4
+and 5 the other way round.
 
 If nothing shows up, or only garbage:
 

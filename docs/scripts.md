@@ -36,6 +36,9 @@ It also succeeds when the probe is there but you can't use it, so look at what i
 `could not ask` or `held by another program` means that something else has the probe open, or that
 you don't have permission to open it. The lines below say which.
 
+The list also names the probe's serial port, such as `/dev/ttyACM0` or `COM5`. That can change when
+you plug things in again, so have your script read it from there each time.
+
 ## Know if it worked
 
 | verge exits with | It means |

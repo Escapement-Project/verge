@@ -54,9 +54,9 @@ that run gives.
 verge list
 ```
 
-Lists every MCU-Link attached: its USB port, serial number, firmware and board, and how it can
-update. `verge` on its own does the same. `-v` adds what the firmware says about itself. Nothing on
-the probe changes.
+Lists every MCU-Link attached: its USB port, serial number, firmware, board and serial ports, and
+how it can update. `verge` on its own does the same. `-v` adds what the firmware says about itself.
+Nothing on the probe changes.
 
 Two kinds of probe say less:
 
