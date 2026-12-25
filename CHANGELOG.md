@@ -11,6 +11,11 @@ compatibility.
 
 - `verge list` and verge-gui name each probe's serial ports and, on a Pro, the connector each is on.
 
+### Changed
+
+- `verge list` exits with status 1 if no probe is attached, if it couldn't ask one what it runs, or
+  if another program holds one.
+
 ### Fixed
 
 - verge-gui keeps recording while the disk stalls. A stall of about a second used to end the

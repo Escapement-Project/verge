@@ -29,12 +29,9 @@ confirm it at a terminal.
 verge --serial EV3E7A91C2 list
 ```
 
-This fails if that probe isn't attached. Don't rely on a plain `verge list`: it succeeds even when
-it finds nothing, because an empty list is still an answer.
-
-It also succeeds when the probe is there but you can't use it, so look at what it prints.
-`could not ask` or `held by another program` means that something else has the probe open, or that
-you don't have permission to open it. The lines below say which.
+This fails if that probe isn't attached, if you don't have permission to open it, or if another
+program is using it. What it prints says which. Without `--serial`, it fails if there's no probe at
+all, or if any of them can't be used.
 
 The list also names the probe's serial port, such as `/dev/ttyACM0` or `COM5`. That can change when
 you plug things in again, so have your script read it from there each time.

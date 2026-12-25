@@ -135,6 +135,26 @@ fn list_is_the_default() {
 }
 
 #[test]
+fn list_fails_where_no_probe_can_be_used() {
+    for (bench, status) in [
+        ("arrivals", 1),
+        ("denied", 1),
+        ("busy", 1),
+        ("ours-pro-debugger", 1),
+        ("stock-hid", 1),
+        ("ours", 0),
+        ("stock", 0),
+        ("isp", 0),
+        ("swd-jumper", 0),
+    ] {
+        let run = tool(bench).arg("list").assert().code(status);
+        let output = run.get_output();
+        assert!(!output.stdout.is_empty(), "{bench} says nothing");
+        assert!(output.stderr.is_empty(), "{bench}: {output:?}");
+    }
+}
+
+#[test]
 fn list_names_each_probes_serial_ports() {
     let run = tool("ours-pro-and-plain").arg("list").assert().success();
     let text = String::from_utf8_lossy(&run.get_output().stdout).into_owned();
@@ -1665,7 +1685,7 @@ fn list_names_what_a_held_pro_runs() {
     tool("ours-pro-debugger")
         .arg("list")
         .assert()
-        .success()
+        .code(1)
         .stdout(predicate::str::contains(
             "Verge, build 26ea505, its CMSIS-DAP held by another program",
         ))
@@ -2134,7 +2154,7 @@ fn none_of_several_units_fits_says_why() {
 fn a_unit_a_debugger_holds_waits_for_it() {
     tool("ours-pro-debugger")
         .assert()
-        .success()
+        .code(1)
         .stdout(predicate::str::is_match(r"\n +update +Close the debugger first\. ").unwrap())
         .stdout(predicate::str::contains("ISP jumper").not());
     tool("ours-pro-debugger")
@@ -2407,7 +2427,7 @@ fn list_verbose_shows_a_held_units_build() {
     tool("ours-pro-debugger")
         .args(["list", "-v"])
         .assert()
-        .success()
+        .code(1)
         .stdout(predicate::str::is_match(r"\n +capabilities +.*energy capture").unwrap());
 }
 
@@ -2458,7 +2478,7 @@ fn the_jumper_is_named_and_a_held_unit_restarts() {
 fn a_unit_this_user_may_not_open_points_at_the_udev_rules() {
     tool("denied")
         .assert()
-        .success()
+        .code(1)
         .stdout(predicate::str::contains("#usb-permissions-on-linux"))
         .stdout(predicate::str::contains("ISP jumper").not());
 }

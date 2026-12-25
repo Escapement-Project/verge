@@ -58,12 +58,16 @@ Lists every MCU-Link attached: its USB port, serial number, firmware, board and 
 how it can update. `verge` on its own does the same. `-v` adds what the firmware says about itself.
 Nothing on the probe changes.
 
+It exits with status 1 if no probe is attached, if verge couldn't ask one what it runs, or if
+another program holds one. With `--serial`, only that probe counts. A probe in ISP mode is no
+failure, since it's ready for firmware.
+
 Two kinds of probe say less:
 
 - One running the J-Link firmware that LinkServer ships. verge knows it by its USB ID and doesn't
   open it, so the board and the version are missing.
-- One running NXP's V2.x firmware, which verge can't ask. It's listed as probably running NXP's
-  firmware.
+- One running NXP's V2.x firmware, which verge can't ask, so the status is 1. It's listed as
+  probably running NXP's firmware.
 
 ## `update`
 

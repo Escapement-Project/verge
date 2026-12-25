@@ -145,6 +145,8 @@ impl Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Say what every attached MCU-Link runs, and how each can be updated. The default.
+    ///
+    /// Fails if none is attached, or if one couldn't be asked or is held by another program.
     List,
     /// Install a firmware on a probe, the best way its state allows.
     ///
@@ -805,12 +807,16 @@ fn list<B: Bus>(bus: &B, verbose: bool, serial: Option<&str>) -> Result<()> {
                 "If one is plugged in, check that your user may open it: see the udev rules at {USB_PERMISSIONS}"
             );
         }
-        return Ok(());
+        return Err(Ended::quietly(1).into());
     }
     let shown: Vec<&Unit> = units
         .iter()
         .filter(|unit| serial.is_none_or(|serial| unit.serial() == Some(serial)))
         .collect();
+    // What a script asks this for: whether it can go on with these probes.
+    let unusable = shown
+        .iter()
+        .any(|unit| matches!(unit.state, State::Unreadable { .. } | State::Held { .. }));
     // One grid: each label under the serials, each value under the states.
     let location = |unit: &Unit| unit.device.location.clone().unwrap_or_else(|| "?".into());
     let named = |unit: &Unit| unit.serial().unwrap_or("-").to_owned();
@@ -901,6 +907,9 @@ fn list<B: Bus>(bus: &B, verbose: bool, serial: Option<&str>) -> Result<()> {
         for note in notes {
             row("note", note)?;
         }
+    }
+    if unusable {
+        return Err(Ended::quietly(1).into());
     }
     Ok(())
 }
