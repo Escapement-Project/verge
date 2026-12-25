@@ -21,7 +21,7 @@ use escapement_tickwave_egui::{
 };
 use escapement_verge_probe::detect::{Jumpered, State};
 use escapement_verge_probe::tickwave::wakeups::WakeUps;
-use escapement_verge_probe::tickwave::{self as recordings, Cycle, Snapshots};
+use escapement_verge_probe::tickwave::{self as recordings, Cycle, Snapshots, UNPOWERED_VOLTS};
 use escapement_verge_probe::{
     BoardKind, CalibrationRange, EnergyCalibration, EnergyRanges, EnergyTotal, Unit, pro,
 };
@@ -296,6 +296,7 @@ struct Whole {
     joules: f64,
     peak: Option<f64>,
     read_on: Option<ReadOn>,
+    peak_volts: Option<f64>,
     /// The current on average over whole wake-up periods, once they are found.
     steady: Option<f64>,
     /// Looked for once the recording has ended. The inner one is empty for a board that never
@@ -324,12 +325,18 @@ impl Whole {
         self.volt_seconds += of(c.v).map_or(0.0, |v| v.integral(timebase));
         self.joules += of(c.p).map_or(0.0, |p| p.integral(timebase));
         self.peak = self.peak.into_iter().chain(i.max).reduce(f64::max);
+        let volts = of(c.v).and_then(|v| v.max);
+        self.peak_volts = self.peak_volts.into_iter().chain(volts).reduce(f64::max);
         self.ticks.end = to;
         Some(())
     }
     fn mean(&self) -> Option<f64> {
         let plain = || (self.measured > 0.0).then_some(self.coulombs / self.measured);
         self.steady.or_else(plain)
+    }
+    /// Nothing fed the target so far: its current says nothing.
+    fn unpowered(&self) -> bool {
+        self.peak_volts.is_some_and(|volts| volts < UNPOWERED_VOLTS)
     }
 }
 
@@ -2390,6 +2397,24 @@ impl Bench {
         ui.add_space(space::S);
     }
 
+    /// What to say of a recording that read no voltage: its flat 0 A looks like a board asleep.
+    fn unpowered(&self) -> Option<&'static str> {
+        if !self.whole.as_ref()?.unpowered() {
+            return None;
+        }
+        Some(match &self.status {
+            _ if self.live.is_none() => {
+                "This recording read 0 V throughout. Nothing fed your board, so its current says \
+                 nothing."
+            }
+            Some(status) if status.target_power && !status.supply => {
+                "It reads 0 V. Nothing feeds your board, so its current says nothing. The Pro's \
+                 own supply is off: turn it on under Target supply."
+            }
+            _ => "It reads 0 V. Nothing feeds your board through J9, so its current says nothing.",
+        })
+    }
+
     /// The whole recording's main figures.
     fn whole_figures(&self) -> Option<Figures> {
         let (whole, channels) = (self.whole.as_ref()?, self.channels.as_ref()?);
@@ -2503,6 +2528,10 @@ impl Bench {
         let face = style::face(ui.ctx());
         self.toolbar(ui);
         self.headline(ui);
+        if let Some(why) = self.unpowered() {
+            edged(ui, style::Status::Attention, why);
+            ui.add_space(space::S);
+        }
         let (Some(viewer), Some(channels)) = (self.viewer.clone(), self.channels.as_ref()) else {
             let size = vec2(
                 ui.available_width(),
@@ -3446,6 +3475,27 @@ mod tests {
         settle(&mut h);
         measured(&mut h);
         assert!(h.query_by_label("Mean now the same").is_some());
+    }
+
+    /// A flat 0 A may be a board asleep, or one that nothing feeds.
+    #[test]
+    fn a_recording_that_read_no_voltage_says_so() {
+        const FED: &str = "Nothing fed your board";
+        let dir = tempfile::tempdir().unwrap();
+        let mut stream = messages(1000, 2_000, |_| 0, false, &[]);
+        let h = opened(dir.path(), &stream);
+        assert!(h.query_by_label_contains(FED).is_none());
+        for message in &mut stream {
+            if let Message::Pairs(pairs) = message {
+                for pair in &mut pairs.pairs {
+                    pair.voltage_code = 0;
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(dir.path(), &stream);
+        measured(&mut h);
+        h.get_by_label_contains(FED);
     }
 
     /// How the board sleeps and wakes, and how long a battery lasts, come from the whole

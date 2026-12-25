@@ -188,6 +188,34 @@ fn about_gives_the_version_and_the_licences() {
     h.get_by_label_contains("Creative Commons Attribution 4.0 International Public License");
 }
 
+/// With the supply off, Start recording gives a flat 0 A. The window says why while there is still
+/// time to turn it on.
+#[test]
+fn a_recording_with_the_supply_off_says_so() {
+    const NOTHING: &str = "It reads 0 V. Nothing feeds your board";
+    let dir = tempfile::tempdir().unwrap();
+    let bus = SimBus::scenario("ours-pro").unwrap().paced(1.0);
+    let mut h = harness(window_on(bus, dir.path().to_owned(), false));
+    until(&mut h, "Bench");
+    press(&mut h, "Bench");
+    until(&mut h, "Start recording");
+    assert!(h.query_by_label_contains(NOTHING).is_none());
+    press(&mut h, "Start recording");
+    until_contains(&mut h, NOTHING);
+    h.get_by_label_contains("turn it on under Target supply");
+    press(&mut h, "Turn on");
+    for _ in 0..1000 {
+        h.step();
+        if h.query_by_label_contains(NOTHING).is_none() {
+            press(&mut h, "Stop recording");
+            until(&mut h, "Start recording");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("it still reads 0 V");
+}
+
 #[test]
 fn the_bench_is_listed_with_the_release_to_install() {
     let mut h = harness(sim_app(SimBus::scenario("bench").unwrap(), vec![]));
@@ -965,6 +993,12 @@ fn pictures() {
         h.step();
     }
     shoot(&mut h, "20-bench-high-range");
+    press(&mut h, "Start recording");
+    until_contains(&mut h, "It reads 0 V");
+    h.run_steps(30);
+    shoot(&mut h, "20b-bench-no-voltage");
+    press(&mut h, "Stop recording");
+    until(&mut h, "Start recording");
     press(&mut h, "Turn on");
     until(&mut h, "Turn off");
     press(&mut h, "Start recording");
