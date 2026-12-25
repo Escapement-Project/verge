@@ -44,6 +44,7 @@ you plug things in again, so have your script read it from there each time.
 | 1 | it didn't, the answer to a question was no, or a batch left a probe to do |
 | 2 | it didn't understand the command |
 | 3 | the probe isn't running its firmware yet, and the message says what to do |
+| 4 | a recording's average current is over [the limit you set](#a-limit-on-the-current) |
 | 130 | Ctrl-C stopped an update or a question |
 
 ## A test job
@@ -74,6 +75,22 @@ it has to be in the `plugdev` group.
 If a probe stops answering, `verge restart` does the same as unplugging it and plugging it in again.
 On a Pro that also turns off the power to your board, so follow it with `verge power on` if you use
 that.
+
+## A limit on the current
+
+With a Pro wired up to [measure your board](measure-current.md), a test can fail when a change makes
+the board draw more:
+
+```sh
+verge energy record --out run.tickwave --for 60s
+verge energy show run.tickwave --max-mean 300uA
+```
+
+`show` exits with 4 if the average is over the limit, so you can tell that from a recording that
+went wrong. Both commands fail if nothing powered the board, so a supply left off doesn't pass as a
+very low current.
+
+verge doesn't overwrite a recording. Delete the old one first, or give each its own name.
 
 ## Set up a box of probes
 

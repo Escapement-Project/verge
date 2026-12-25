@@ -66,7 +66,7 @@ debugger can use the probe at the same time.
 ## Save a recording
 
 ```
-verge energy record --out run.tickwave --for 10s
+verge energy record --out run.tickwave --for 60s
 ```
 
 Open the file in [tickwave](https://escapement-project.github.io/tickwave/), our viewer, to zoom in
@@ -76,16 +76,27 @@ spreadsheet or your own script, name the file `run.csv`. PulseView opens it if y
 ## Work out how long a battery will last
 
 Record long enough to cover everything your board does: a few rounds of waking up, working and going
-back to sleep. When the recording ends, verge prints the total energy:
+back to sleep. When the recording ends, verge sums it up. Later, `verge energy show` does it again,
+and with your battery's capacity it says how long that would last:
 
-```text
-EV3E7A91C2: 250012 samples to run.tickwave, 17.1 mJ; the capture stopped.
+```
+verge energy show run.tickwave --battery 220mAh
 ```
 
-The [desktop app](desktop-app.md#wake-ups-and-battery-life) does the sum for you: open the recording
-and type in your battery's capacity. By hand, divide the energy by the length of the recording and
-you have the average power. Here that's 17.1 mJ over 10 seconds, or 1.71 mW. A battery that holds
-1,000 mWh would last about 585 hours at that rate, before you allow for the battery's own losses.
+```text
+  average    265 µA, 874 µW at 3.30 V
+  peak       24.8 mA
+  asleep     38.0 µA
+  awake      8.77 mA for 52.0 ms, 456 µC each time
+  wake-ups   30, every 2.00 s
+  battery    34.6 days on 220 mAh, at this average
+```
+
+The average is what decides the battery's life, and the other lines show where it comes from. This
+board draws only 38 µA asleep. But every two seconds it wakes for 52 ms, and that's most of the 265
+µA. A real battery lasts somewhat less, because it also loses charge by itself.
+
+The [desktop app](desktop-app.md#wake-ups-and-battery-life) gives the same figures beside the graph.
 
 ## Before you trust a sleep reading
 
@@ -98,8 +109,9 @@ A sleeping board draws so little that small things get in the way:
 - **Look at the average, not one sample.** For about a millisecond after the current drops, the
   board partly runs from its own capacitors, so the reading dips below what it really uses.
 
-To see what your board draws asleep and awake, open the recording in the desktop app and drag along
-the time axis over one stretch. It shows that stretch's length, average current and energy.
+The `asleep` line is what your board draws between its wake-ups. For any other stretch, open the
+recording in the desktop app and drag along the time axis over it.
 
-[Energy readings in detail](energy.md) says how accurate each range is, and what the marks in a
-recording mean.
+NXP gives the sensitive range an accuracy of 1%, on top of 0.5% for the probe's own reference.
+[Energy readings in detail](energy.md) says how far to trust the larger currents, and what the marks
+in a recording mean.

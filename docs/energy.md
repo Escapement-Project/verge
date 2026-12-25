@@ -27,10 +27,13 @@ each °C. On top of that:
 | 350 mA | 1% | 5% |
 | 50 mA | 1% | 1% |
 
-Those are NXP's figures. On the Pro we measured, the high range of the 350 mA setting is where to be
-careful:
+Those are NXP's figures. A sleeping board is read on the low range, so 1% is the figure for its
+current.
 
-- Under 2 mA it reads 3 to 4% high. An `auto` capture uses the low range there.
+On the Pro we measured, the high range of the 350 mA setting is where to be careful:
+
+- Under 2 mA, the high range reads 3 to 4% high. That's no concern in an `auto` capture, which reads
+  such currents on the low range.
 - A board at 1.8 V reads about 3% high, because the probe calibrates at 3.3 V. In the 50 mA setting
   it's 0.35%.
 - Its scale can shift from one start to the next, and the contact of J17's jumper is part of it. The
@@ -64,6 +67,15 @@ below it.
 
 Either way, a sample read on the high range below that limit is marked under range. An `auto`
 capture has a few after each fall, before it switches down.
+
+## How wake-ups are found
+
+`verge energy show`, `verge energy record` and the desktop app find your board's wake-ups in the
+current alone. A wake-up starts where the current rises above the recording's average. It ends once
+the current has come halfway back to what the board draws between wake-ups. One that the start or
+the end of the recording cuts in two isn't counted.
+
+`asleep` is the average between the wake-ups, and `awake` the average during them.
 
 ## What's in a recording
 

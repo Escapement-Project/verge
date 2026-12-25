@@ -65,8 +65,8 @@ failed or another program had it.
 
 ## Recording
 
-Start recording begins a capture and saves it as it goes. It clears the probe's energy total, and
-can cut the power through J9 for about 0.2 s, so it asks first. [Auto range and High
+Start recording begins a capture and saves it as it goes. That clears the probe's energy total, and
+can cut the power through J9 for about 0.2 s. [Auto range and High
 range](energy.md#the-two-current-ranges) choose how it uses the Pro's two current ranges.
 
 If another program already runs a capture, Record running capture joins it at that program's rate.
@@ -78,10 +78,11 @@ and on a Pro without the measuring circuit, it has the pins alone.
 
 ### The graph
 
-The graph shows current, voltage or power, with the DIO pins and any markers in rows of their own.
+The graph shows current, voltage or power, with the DIO pins and any markers in rows of their own. A
+recording you open is shown whole.
 
-Above it are the main figures for the part you can see: its length, the average and peak current, and
-the energy. Select an interval and they're for that interval. Beside them is the [current
+Above it are the main figures for the part you can see: its length, the average and peak current,
+and the energy. Select an interval and they're for that interval. Beside them is the [current
 range](energy.md#the-two-current-ranges) it was read on, once the recording has ended, and what the
 [range jumpers](measure-current.md#set-the-range) were set to.
 
@@ -89,8 +90,9 @@ range](energy.md#the-two-current-ranges) it was read on, once the recording has 
 | --- | --- |
 | zoom in time | scroll or pinch. With the keyboard on the graph, press ↑ and ↓ |
 | move along time | drag, hold Shift and scroll, or press ← and → |
-| see the whole recording | press Home |
-| follow the newest samples, or stop | press Live, at the right end of the time axis. 1s, 10s and 60s set how much you see. Dragging or selecting stops it too |
+| see the whole recording | press All, or Home on the keyboard |
+| see 1, 10 or 60 seconds | press 1s, 10s or 60s |
+| follow the newest samples, or stop | press Live, at the right end of the time axis. Dragging or selecting stops it too |
 | zoom or move the vertical axis | scroll or drag on the axis. Fit Y, or a double click on it, fits it again |
 | go to a marker | pick it in its row or in the list |
 | change a row's height | drag the handle beside its name. A double click resets it |
@@ -112,31 +114,33 @@ the next.
 
 ### Wake-ups and battery life
 
-If your board sleeps and wakes over and over, the panel says how many times it woke, how often, how
-long it stayed awake and what charge each wake-up took. It finds them in the current, so you don't
-need a pin for it: a wake-up starts where the current rises above the interval's average, and ends
-halfway back to what your board draws in between. One that the interval cuts in two isn't counted.
-The figures come once the recording has ended.
+Once a recording has ended, the panel says how long a battery would last at its average current.
+Type your battery's capacity beside Battery. If your board sleeps and wakes over and over, it also
+says what the board draws asleep and awake, how many times it woke, how often, for how long, and
+what charge each wake-up took. Show the longest takes you to the one that lasted longest.
 
-Type your battery's capacity and Battery life says how long it lasts at the interval's average
-current. Pick an interval that covers a few whole rounds of waking and sleeping. A real battery gives
+The app finds wake-ups in the current, so you don't need a pin for it. One starts where the current
+rises above the recording's average, and ends halfway back to what your board draws in between.
+
+These figures are for the whole recording, whatever part of it you look at, because a short stretch
+says little about a battery. Select a stretch that holds two whole wake-ups or more, and its own
+figures appear beside them. So record a few rounds of waking and sleeping. A real battery gives
 somewhat less, because it also loses charge by itself.
 
 ### Compare two recordings
 
 To see what a change to your board or its firmware did, open the recording from before it and press
-Compare. Its figures stay over the graph. Open the recording from after the change, and you have both
-lines there, with how much the average current went up or down. Hover over the kept line to see which
-recording it came from. Press Compare again to let go of it.
+Compare. Then open the recording from after the change. Both sets of figures are there, over the
+graph and in the panel, with how much the average current went up or down. Hover over the older line
+to see which recording it came from.
 
-With an interval selected, Compare keeps that interval's figures, so you can also compare two parts
-of one recording.
+Compare always sets one whole recording against another. Press it again to let go of the older one.
 
 ### Keeping and exporting
 
 Recordings stay in a `captures` folder in the data folder until you press Discard, which deletes the
-open one after asking. Kept on disk lists them, and repairs one that a crash cut short. Save as
-copies a recording somewhere else, as a `.tickwave` file that
+open one after asking. Kept on disk, under the graph, lists them, and repairs one that a crash cut
+short. Save as copies a recording somewhere else, as a `.tickwave` file that
 [tickwave](https://escapement-project.github.io/tickwave/) opens too, and Open reads one back.
 
 Export writes the recording, or the interval you selected, as CSV or for PulseView. [What's in a

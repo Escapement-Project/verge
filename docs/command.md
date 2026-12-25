@@ -218,8 +218,8 @@ the image was written, even if only in part.
 One probe can have several lines. One that needed the jumper has a line for being skipped, one for
 being flashed and one for being done. The last one has its serial and firmware from before the
 jumper, but only if no other probe could have been the one plugged in. If several were waiting for
-their jumper at once, or with `--take isp`, `serial_before` is null and `firmware_before` says it was
-in ISP mode.
+their jumper at once, or with `--take isp`, `serial_before` is null and `firmware_before` says it
+was in ISP mode.
 
 A file named `.csv` is a list to open in a spreadsheet: a header, then one line for each probe that
 was updated or up to date already, with the same columns. Its serial is under `serial_after`.
@@ -373,6 +373,7 @@ verge energy total         # the energy since the start
 verge energy stop          # stop it, and show the total
 verge energy watch         # show it live, as graphs
 verge energy record --out run.tickwave
+verge energy show run.tickwave   # what a recording holds
 verge energy calibration   # the points each current range was calibrated at
 ```
 
@@ -389,15 +390,27 @@ shows how to wire it.
 | `--out FILE` | `record` | the file. Its ending picks the format: `.tickwave`, `.sr` for PulseView, or `.csv` |
 | `--csv`, `--tickwave` | `record` | the format, for a name that doesn't say. `--out - --csv` writes to stdout |
 | `--dio PINS` | `record` | records the DIO pins too: `0,3`, `dio0` to `dio3`, or `all` |
+| `--battery CAPACITY` | `show` | says how long a battery lasts at the average current. Takes `220mAh` or `2.5Ah` |
+| `--max-mean CURRENT` | `show` | exits with status 4 if the average current is over this. Takes `250uA` or `1.5mA` |
 
 The capture runs in the probe, so it goes on after `start` returns. `start` clears the total and
 replaces a capture that's running. If the last calibration failed, or J18 has moved since, it
 calibrates first. That cuts the power through J9 for about 0.2 s, so your board may restart.
 
 `watch` and `record` join a capture that's already running, with the rate and range it has, and
-leave it running when they end. They warn if you ask for another range, and stop only a capture they
-started. Where there's no terminal, `watch` prints a line for each reading instead of graphs. If the
-last capture ended with a fault, `watch` shows its total, then starts a new one.
+leave it running when they end. They refuse if you ask for another rate or range, and stop only a
+capture they started. Where there's no terminal, `watch` prints a line for each reading instead of
+graphs. If the last capture ended with a fault, `watch` shows its total, then starts a new one.
+
+`show` reads a tickwave recording and needs no probe. It prints the length, the energy, the average
+and the peak. If the board sleeps and wakes, it adds what the board draws asleep and awake, and how
+often it wakes. If the DIO pins were recorded, each pin's edges and how much of the time it was high
+follow. [How wake-ups are found](energy.md#how-wake-ups-are-found) has the details. `record` ends
+with the same figures.
+
+`record` fails if the voltage read 0 V throughout, because nothing fed your board and the current
+says nothing. With `--dio` it succeeds, since the pins need no supply. `show` warns about such a
+recording, and fails if you asked for `--battery` or `--max-mean`.
 
 ## Where releases come from
 

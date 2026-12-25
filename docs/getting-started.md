@@ -54,8 +54,8 @@ When you're ready:
 verge update
 ```
 
-verge downloads the latest Verge, checks that it's really ours, and asks before it writes anything.
-Leave the probe plugged in until it's done.
+verge asks once, then downloads the latest Verge, checks that it's really ours, and installs it. Leave
+the probe plugged in until it's done.
 
 If the probe runs NXP firmware older than V3.122, verge asks you to fit a jumper first and tells you
 which one. You can see where it is on the drawing of [the small
