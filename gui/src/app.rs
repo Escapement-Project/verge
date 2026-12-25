@@ -230,8 +230,8 @@ pub struct VergeApp {
     mark: style::Mark,
     /// Since when nothing has been attached, which times the waiting mark's loop.
     waiting_since: Option<f64>,
-    /// The port of a unit Bench restarted, which stays selected when it comes back.
-    restarted: Option<String>,
+    /// The selected probe once it left the bus. It is selected again when it comes back.
+    left: Option<Unit>,
     /// The log drawer's height on the frame before, which its panel keeps for it.
     log_height: f32,
     /// The width the strip's buttons took on the frame before, which the release line leaves
@@ -638,7 +638,7 @@ impl VergeApp {
             bench,
             mark: style::Mark::default(),
             waiting_since: None,
-            restarted: None,
+            left: None,
             log_height: 32.0,
             strip_end: 200.0,
             kept_face,
@@ -697,28 +697,15 @@ impl VergeApp {
         match event {
             Event::Bench(status) => self.bench.receive(status),
             Event::Units(Ok(units)) => {
-                let kept = self
-                    .selected
-                    .clone()
-                    .filter(|i| units.iter().any(|u| &u.device.instance == i));
-                // After an update or a restart the unit comes back as a new enumeration on the
-                // same port.
-                let returned = self
-                    .restarted
-                    .take()
-                    .or_else(|| self.ended.as_ref().and_then(|e| e.location.clone()))
-                    .and_then(|location| {
-                        units
-                            .iter()
-                            .find(|u| u.device.location.as_deref() == Some(location.as_str()))
-                            .map(|u| u.device.instance.clone())
-                    });
-                self.selected = returned
-                    .or(kept)
-                    .or_else(|| units.first().map(|u| u.device.instance.clone()));
-                self.units = units;
+                self.list(units);
                 self.scan = Scan::Done;
                 self.bench.units_changed();
+            }
+            Event::Changed(units) => {
+                // A result that told the user to unplug the probe is done with once it is back.
+                if self.list(units) && self.ended.as_ref().is_some_and(|e| e.result.is_ok()) {
+                    self.ended = None;
+                }
             }
             Event::Units(Err(error)) => {
                 self.scan = Scan::Failed(error);
@@ -758,6 +745,39 @@ impl VergeApp {
                 }
             }
         }
+    }
+
+    /// Takes the attached probes, and says whether that selected one that has just arrived. The
+    /// selected probe stays so when it comes back, known by its port, since an update changes its
+    /// serial, or by its serial on another port. While it is gone and others are there, none is
+    /// selected: the next click is meant for the one that was.
+    fn list(&mut self, units: Vec<Unit>) -> bool {
+        let selected = self.selected_unit().cloned();
+        let kept = selected
+            .as_ref()
+            .is_some_and(|s| units.iter().any(|u| u.device.instance == s.device.instance));
+        if !kept {
+            let left = selected.or_else(|| self.left.take());
+            let next = match &left {
+                Some(left) => {
+                    let port = |u: &&Unit| {
+                        u.device.location.is_some() && u.device.location == left.device.location
+                    };
+                    let serial = |u: &&Unit| u.serial().is_some() && u.serial() == left.serial();
+                    let alone = || units.first().filter(|_| self.units.is_empty());
+                    units
+                        .iter()
+                        .find(port)
+                        .or_else(|| units.iter().find(serial))
+                        .or_else(alone)
+                }
+                None => units.first(),
+            };
+            self.selected = next.map(|u| u.device.instance.clone());
+            self.left = left.filter(|_| self.selected.is_none());
+        }
+        self.units = units;
+        !kept && self.selected.is_some()
     }
 
     fn batch(&self) -> Option<&BatchRun> {
@@ -1224,7 +1244,6 @@ impl VergeApp {
                 self.view = View::Units;
             }
             if let Some(unit) = self.bench.take_restart() {
-                self.restarted = unit.device.location.clone();
                 self.backend.send(Request::Restart(Box::new(unit)));
             }
         } else {
@@ -1664,7 +1683,7 @@ impl VergeApp {
                 udev_rules(
                     ui,
                     &format!(
-                        "{refused} Your user needs the udev rules on Verge's Getting started page. Then unplug the probe, plug it back in and press Rescan."
+                        "{refused} Your user needs the udev rules on Verge's Getting started page. Then unplug the probe and plug it back in."
                     ),
                 );
             } else {

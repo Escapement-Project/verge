@@ -136,14 +136,14 @@ fn harness(app: VergeApp) -> Harness<'static, VergeApp> {
 
 /// Steps until a widget labelled `label` shows, or fails after 400 frames.
 fn until(h: &mut Harness<'_, VergeApp>, label: &str) {
-    for _ in 0..400 {
+    for _ in 0..1000 {
         h.step();
         if h.query_by_label(label).is_some() {
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    panic!("no {label:?} after 400 frames");
+    panic!("no {label:?} after 1000 frames");
 }
 
 fn until_contains(h: &mut Harness<'_, VergeApp>, label: &str) {
@@ -1908,7 +1908,7 @@ fn a_question_about_a_unit_that_left_is_withdrawn() {
     until(&mut h, "Update to v0.3.0");
     press(&mut h, "Update to v0.3.0");
     h.get_by_label("Confirm");
-    // The asked-about unit is unplugged; the rescan finds the other, which becomes selected.
+    // The asked-about unit is unplugged. The other doesn't take its place under the pointer.
     backend
         .lock()
         .unwrap()
@@ -1916,7 +1916,72 @@ fn a_question_about_a_unit_that_left_is_withdrawn() {
         .push_back(Event::Units(Ok(vec![units[1].clone()])));
     h.run_steps(3);
     assert!(h.query_by_label("Confirm").is_none());
-    h.get_by_label("Update to v0.3.0");
+    assert!(h.query_by_label("Update to v0.3.0").is_none());
+    h.get_by_label("Pick a probe");
+}
+
+/// A probe shows up when it's plugged in and goes when it's pulled out, with nothing pressed.
+#[test]
+fn the_window_notices_a_probe_that_comes_or_goes() {
+    let bus = SimBus::default();
+    let mut h = harness(sim_app(bus.clone(), vec![]));
+    until(&mut h, "Plug in an MCU-Link");
+    let probe = bus.add_stock("3.172");
+    until(&mut h, "Install Verge v0.3.0");
+    bus.unplug(probe);
+    until(&mut h, "Plug in an MCU-Link");
+}
+
+/// Pulled out and plugged in again, the selected probe is selected again, whatever else is
+/// attached.
+#[test]
+fn a_probe_that_comes_back_is_selected_again() {
+    let bus = SimBus::default();
+    bus.add_ours("v0.2.0");
+    let second = bus.add_stock("3.172");
+    let serial = escapement_verge_probe::detect(&bus).unwrap()[second]
+        .serial()
+        .unwrap()
+        .to_owned();
+    let mut h = harness(sim_app(bus.clone(), vec![]));
+    until(&mut h, "Update to v0.3.0");
+    h.get_by_role_and_label(Role::ListBoxOption, &serial)
+        .click();
+    until(&mut h, "Install Verge v0.3.0");
+    bus.unplug(second);
+    until(&mut h, "Pick a probe");
+    bus.plug_back_later(Duration::ZERO, second);
+    until(&mut h, "Install Verge v0.3.0");
+}
+
+/// "Unplug the probe, take the jumper off and plug it back in" is done with once it was done. A
+/// failure stays, since a probe can also come back by itself.
+#[test]
+fn a_result_goes_once_its_advice_was_followed() {
+    let bus = SimBus::default();
+    let probe = bus.add_bootloader(true);
+    let mut h = harness(sim_app(bus.clone(), vec![]));
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Confirm");
+    until(&mut h, "Flashed");
+    bus.unplug(probe);
+    bus.set_jumper(probe, false);
+    bus.plug_back_later(Duration::ZERO, probe);
+    until(&mut h, "Nothing to update");
+    assert!(h.query_by_label("Flashed").is_none());
+
+    let bus = SimBus::scenario("fails-writes").unwrap();
+    let mut h = harness(sim_app(bus.clone(), vec![]));
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Confirm");
+    until(&mut h, "Failed");
+    bus.unplug(0);
+    until(&mut h, "0");
+    bus.plug_back_later(Duration::ZERO, 0);
+    until(&mut h, "1");
+    h.get_by_label("Failed");
 }
 
 #[test]

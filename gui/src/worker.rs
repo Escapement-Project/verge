@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use std::path::PathBuf;
 
@@ -12,8 +12,9 @@ use escapement_verge_probe::batch::{
     ArmError, Armed, Batch, Entry, Filter, Observer, Record, RecordWriter, Status, Tally,
 };
 use escapement_verge_probe::board::Board;
+use escapement_verge_probe::bus::UsbDevice;
 use escapement_verge_probe::dap::EntryError;
-use escapement_verge_probe::detect::Hardware;
+use escapement_verge_probe::detect::{Hardware, query_device};
 use escapement_verge_probe::progress::{Cancel, Left, Progress, Step};
 use escapement_verge_probe::release::{Download, GitHub, Http, Release, ReleaseError};
 use escapement_verge_probe::source::{self, LoadError, Loaded, Source};
@@ -115,7 +116,10 @@ pub enum BatchEvent {
 #[derive(Clone, Debug)]
 pub enum Event {
     Bench(crate::bench_worker::Status),
+    /// What a look at USB that the window asked for found.
     Units(Result<Vec<Unit>, String>),
+    /// A probe came or went by itself.
+    Changed(Vec<Unit>),
     Release(Result<Box<Release>, String>),
     Progress(ProgressEvent),
     Install(InstallEvent),
@@ -665,6 +669,88 @@ fn run_batch<B: Bus + Sync, H: Http + Clone + Send + 'static>(
     Ok(batch.tally())
 }
 
+/// How often USB is looked at for probes that come and go.
+const LOOK: Duration = Duration::from_millis(500);
+/// From a probe's arrival to asking it what it runs. An update in another window asks a probe one
+/// second after it comes back, and would find it in use.
+const SETTLE: Duration = Duration::from_millis(1500);
+
+/// The probes the window lists, and those that have just arrived.
+struct Watch {
+    next: Instant,
+    units: Vec<Unit>,
+    arrived: Vec<(UsbDevice, Instant)>,
+    /// The last look failed, so what is attached is not known.
+    failed: bool,
+}
+
+impl Watch {
+    fn new() -> Watch {
+        Watch {
+            next: Instant::now(),
+            units: Vec::new(),
+            arrived: Vec::new(),
+            failed: false,
+        }
+    }
+
+    /// Asks every probe what it runs.
+    fn detect<B: Bus>(&mut self, bus: &B) -> Event {
+        let units = detect(bus).map_err(|e| e.to_string());
+        self.next = Instant::now() + LOOK;
+        self.arrived.clear();
+        self.failed = units.is_err();
+        self.units = units.clone().unwrap_or_default();
+        Event::Units(units)
+    }
+
+    /// Looks at USB if it is time to. Only a probe that is new is opened: another program or the
+    /// open bench session may hold the rest.
+    fn look<B: Bus>(&mut self, bus: &B) -> Option<Event> {
+        let now = Instant::now();
+        if now < self.next {
+            return None;
+        }
+        self.next = now + LOOK;
+        let devices = match bus.devices() {
+            Ok(devices) if !self.failed => devices,
+            Ok(_) => return Some(self.detect(bus)),
+            Err(_) if self.failed => return None,
+            Err(error) => {
+                self.failed = true;
+                return Some(Event::Units(Err(error.to_string())));
+            }
+        };
+        let left = |unit: &Unit| !devices.contains(&unit.device);
+        let known = |device: &UsbDevice| self.units.iter().any(|u| u.device == *device);
+        self.arrived.retain(|(device, _)| devices.contains(device));
+        for device in &devices {
+            if device.role().is_some()
+                && !known(device)
+                && !self.arrived.iter().any(|(d, _)| d == device)
+            {
+                self.arrived.push((device.clone(), now));
+            }
+        }
+        let settled = |since: Instant| now - since >= SETTLE;
+        if !self.units.iter().any(left) && !self.arrived.iter().any(|(_, since)| settled(*since)) {
+            return None;
+        }
+        self.units = devices
+            .into_iter()
+            .filter_map(|device| {
+                if let Some(unit) = self.units.iter().find(|u| u.device == device) {
+                    return Some(unit.clone());
+                }
+                let (_, since) = self.arrived.iter().find(|(d, _)| *d == device)?;
+                settled(*since).then(|| query_device(bus, device))?
+            })
+            .collect();
+        self.arrived.retain(|(_, since)| !settled(*since));
+        Some(Event::Changed(self.units.clone()))
+    }
+}
+
 fn serve<B: Bus + Sync, H: Http + Clone + Send + 'static>(
     bus: &B,
     github: &GitHub<H>,
@@ -679,6 +765,8 @@ fn serve<B: Bus + Sync, H: Http + Clone + Send + 'static>(
         bench_status,
     };
     let mut bench: Option<crate::bench_worker::Session<B::Aux>> = None;
+    // Nothing is looked at before the window first asks for its list.
+    let mut watch: Option<Watch> = None;
     loop {
         if let Some(session) = bench.as_mut() {
             match session.tick() {
@@ -691,16 +779,22 @@ fn serve<B: Bus + Sync, H: Http + Clone + Send + 'static>(
                 }
             }
         }
-        let request =
-            match requests.recv_timeout(if bench.as_ref().is_some_and(|b| b.recording()) {
-                Duration::ZERO
-            } else {
-                Duration::from_millis(50)
-            }) {
-                Ok(request) => request,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => break,
-            };
+        let recording = bench.as_ref().is_some_and(|b| b.recording());
+        let request = match requests.recv_timeout(if recording {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(50)
+        }) {
+            Ok(request) => request,
+            Err(RecvTimeoutError::Timeout) => {
+                // A recording's reader is not kept waiting.
+                if !recording && let Some(event) = watch.as_mut().and_then(|w| w.look(bus)) {
+                    forward.send(event);
+                }
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
         match request {
             Request::Bench(command) => {
                 use crate::bench_worker::{Command, Session, Status};
@@ -739,7 +833,7 @@ fn serve<B: Bus + Sync, H: Http + Clone + Send + 'static>(
             }
             Request::Detect => {
                 bench.take();
-                forward.send(Event::Units(detect(bus).map_err(|e| e.to_string())));
+                forward.send(watch.get_or_insert_with(Watch::new).detect(bus));
             }
             Request::Release(tag) => {
                 let release = source::release(github, tag.as_deref())
@@ -754,7 +848,7 @@ fn serve<B: Bus + Sync, H: Http + Clone + Send + 'static>(
                     tracing::error!("{error}");
                 }
                 forward.send(Event::Restarted(result));
-                forward.send(Event::Units(detect(bus).map_err(|e| e.to_string())));
+                forward.send(watch.get_or_insert_with(Watch::new).detect(bus));
             }
             Request::Reset { port, cancel } => {
                 bench.take();
@@ -1040,6 +1134,55 @@ mod tests {
         let error = update_error(&UpdateError::Cancelled(Left::Partial), Some(Board::McuLink));
         let advice = error.advice.unwrap();
         assert!(advice.contains("a standalone MCU-Link"), "{advice}");
+    }
+
+    /// The event `wanted` picks, within five seconds.
+    fn next<T>(worker: &mut Worker, wanted: impl Fn(Event) -> Option<T>) -> T {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if let Some(found) = worker.try_recv().and_then(&wanted) {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("nothing in five seconds");
+    }
+
+    /// A probe that arrives is the only one asked what it runs: the others may be in use, by
+    /// another program or by the open bench session, which goes on.
+    #[test]
+    fn an_arrival_leaves_the_other_probes_alone() {
+        use crate::bench_worker::Command;
+        use escapement_verge_probe::sim::{SimBus, http::SimHttp};
+
+        let bus = SimBus::scenario("ours-pro").unwrap();
+        let repo: escapement_verge_probe::release::Repo = "example/firmware".parse().unwrap();
+        let github = GitHub::new(SimHttp::new(repo.clone()), repo, None);
+        let mut worker = Worker::spawn(bus.clone(), github, || {});
+        worker.send(Request::Detect);
+        let units = next(&mut worker, |event| match event {
+            Event::Units(units) => units.ok(),
+            _ => None,
+        });
+        worker.send(Request::Bench(Command::Connect(Box::new(units[0].clone()))));
+        next(&mut worker, |event| match event {
+            Event::Bench(status) => status.connected.then_some(()),
+            _ => None,
+        });
+        bus.set_busy(0, true);
+        bus.add_stock("3.172");
+        let now = next(&mut worker, |event| match event {
+            Event::Changed(units) => Some(units),
+            _ => None,
+        });
+        assert_eq!(now.len(), 2);
+        assert_eq!(now[0], units[0]);
+        // Only an open session answers.
+        worker.send(Request::Bench(Command::CancelSupply));
+        next(&mut worker, |event| match event {
+            Event::Bench(status) => status.connected.then_some(()),
+            _ => None,
+        });
     }
 
     /// A reset leaves the unit in ISP mode unless it left it: cancelled while it restarts, or gone

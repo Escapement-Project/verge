@@ -15,6 +15,8 @@ compatibility.
 - `verge energy record` ends with the same figures.
 - `verge batch --record list.csv` writes a list of the finished probes for a spreadsheet. In
   verge-gui, "Save list…" on the Batch page does the same.
+- verge-gui notices when you plug a probe in or pull it out. The probe you had picked stays picked
+  when it comes back.
 - Before Verge replaces NXP's firmware, `verge` and verge-gui say so, how to go back, and that the
   serial number changes.
 

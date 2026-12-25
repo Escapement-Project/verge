@@ -21,7 +21,7 @@ Cancel stops at the next safe point, and closing the window waits for the update
 step fails, the result says whether anything was flashed. Show, along the bottom, opens the log, and
 Copy copies it, which is handy when you [ask for help](help.md#ask-us).
 
-Rescan looks for probes again.
+Probes show up when you plug them in. Press Rescan after you close a program that was using one.
 
 Two more buttons do what [`verge isp`](command.md#isp) does. Enter ISP mode restarts the probe ready
 for firmware; a Pro does that only with NXP's firmware chosen. Reset out of ISP mode starts the
