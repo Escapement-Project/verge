@@ -96,8 +96,8 @@ again there drops them, so keep the original.
 
 ### `.csv`
 
-Has one line for each sample: its sequence number, its time in ns since the start, millivolts,
-nanoamps, and the range: `low`, `high`, or `under` for one marked under range.
+Has one line for each sample: its sequence number, its time in ns since the recording's start,
+millivolts, nanoamps, and the range: `low`, `high`, or `under` for one marked under range.
 
 With `--dio`, the levels of the pins follow, then `dio_gap`. Each edge is a line of its own, in time
 order. Where the levels aren't known, `dio_gap` is 1 and the levels are empty.

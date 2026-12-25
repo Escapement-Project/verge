@@ -17,6 +17,8 @@ compatibility.
 
 - `verge list` exits with status 1 if no probe is attached, if it couldn't ask one what it runs, or
   if another program holds one.
+- Times in a CSV count from the start of the recording, as they do in the graph. If the recording
+  joined a capture that was already running, they used to count from the start of the capture.
 
 ### Fixed
 

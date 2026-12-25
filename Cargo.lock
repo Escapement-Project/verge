@@ -2001,7 +2001,7 @@ dependencies = [
 [[package]]
 name = "escapement-verge-probe"
 version = "0.9.0"
-source = "git+https://github.com/Escapement-Project/verge-probe#53c08c8377a13906f0aabab73f0fb9ea4c55b571"
+source = "git+https://github.com/Escapement-Project/verge-probe#c2801b20ce900d2fe396eaa97f902aadfe380a2e"
 dependencies = [
  "csv",
  "dirs",

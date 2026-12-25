@@ -1872,6 +1872,12 @@ fn energy_record_writes_every_pair_and_leaves_a_running_capture() {
     assert!(text.starts_with("sequence,time_ns,millivolts,nanoamps,range\n"));
     let lines = csv_lines(&out);
     assert!(lines.len() >= 1000, "{} samples", lines.len());
+    // The capture had run for a while; the recording's times start with the recording.
+    assert!(
+        lines[0][0] > 1000 && lines[0][1] < 10_000_000,
+        "{:?}",
+        lines[0]
+    );
     assert!(
         lines
             .windows(2)
@@ -1918,8 +1924,9 @@ fn energy_record_lines_up_dio_edges_with_the_pairs() {
         .map(|row| (row[1].parse().unwrap(), row[5]))
         .collect();
     assert!(edges.len() >= 18, "{} edges", edges.len());
+    let wakes = edges.iter().find(|(_, level)| *level == "1").unwrap().0 % 100_000_000;
     for (time, level) in &edges {
-        let into = time % 100_000_000;
+        let into = (time + 100_000_000 - wakes) % 100_000_000;
         assert!(
             (into == 0 && *level == "1") || (into == 10_000_000 && *level == "0"),
             "an edge at {time} to {level}"
