@@ -10,6 +10,8 @@ compatibility.
 ### Added
 
 - `verge list` and verge-gui name each probe's serial ports and, on a Pro, the connector each is on.
+- verge-gui shows the average current, the peak and the energy above the graph, for the part you see
+  or select. It also says which current range read it, and what the range jumpers were set to.
 
 ### Changed
 

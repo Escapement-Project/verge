@@ -82,6 +82,7 @@ struct Channels {
     i: Option<usize>,
     v: Option<usize>,
     p: Option<usize>,
+    low: Option<usize>,
     under: Option<usize>,
     lanes: Vec<usize>,
     /// Each lane's pin, in the same order.
@@ -91,6 +92,8 @@ struct Channels {
     timebase: escapement_tickwave_egui::view::format::model::Ratio,
     /// The capture held the high range.
     high_range_only: bool,
+    /// The range jumper's setting, in mA, where the probe could read it.
+    setting: Option<u16>,
 }
 impl Channels {
     fn read(r: &Recording) -> Self {
@@ -103,6 +106,7 @@ impl Channels {
             i: r.channel("I"),
             v: r.channel("V"),
             p: r.channel("P"),
+            low: r.channel("low_range"),
             under: r.channel("under_range"),
             lanes: (0..4)
                 .filter_map(|k| r.channel(&format!("DIO{k}")))
@@ -113,7 +117,8 @@ impl Channels {
                 .collect(),
             rate: timebase.num() as f64 / timebase.den() as f64,
             timebase,
-            high_range_only: header.is_some_and(|h| h.high_range_only),
+            high_range_only: header.as_ref().is_some_and(|h| h.high_range_only),
+            setting: header.and_then(|h| h.setting_ma),
         }
     }
     fn trace(&self, quantity: Quantity) -> Option<usize> {
@@ -128,6 +133,48 @@ impl Channels {
     }
     fn ticks(&self, seconds: f64) -> i64 {
         (seconds * self.rate).round() as i64
+    }
+}
+
+/// The current range that read an interval.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ReadOn {
+    Low,
+    High,
+    Both,
+}
+impl ReadOn {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Low => "Low range",
+            Self::High => "High range",
+            Self::Both => "Both ranges",
+        }
+    }
+    /// From `low`, the recording's channel that is high while the low range reads. Its level can
+    /// change inside a gap without an edge, so both ends are looked at.
+    fn over(r: &Recording, low: usize, interval: &Range<i64>) -> Option<Self> {
+        let extent = r.extent()?;
+        let (start, end) = (
+            interval.start.max(extent.start),
+            interval.end.min(extent.end),
+        );
+        if start >= end {
+            return None;
+        }
+        let cancel = AtomicBool::new(false);
+        let level = |at: i64| {
+            let (before, edges) = r.edges(low, at, at + 1, &cancel).ok()?;
+            Some(before ^ (edges.len() % 2 == 1))
+        };
+        let (first, last) = (level(start)?, level(end - 1)?);
+        let switches = r.edge_count(low, start + 1, end, &cancel).ok()?;
+        Some(match (first, last) {
+            _ if switches > 0 => Self::Both,
+            (true, true) => Self::Low,
+            (false, false) => Self::High,
+            _ => Self::Both,
+        })
     }
 }
 
@@ -213,6 +260,8 @@ pub struct Bench {
     span_seconds: f64,
     /// Edges counted in a recording of DIO edges alone, by interval.
     edges: Vec<(Range<i64>, Vec<u64>)>,
+    /// The range that read an interval of the open recording, for the last one asked.
+    read_on: Option<(Range<i64>, Option<ReadOn>)>,
 }
 
 impl Bench {
@@ -261,6 +310,7 @@ impl Bench {
             recorded_slot: None,
             span_seconds: 10.0,
             edges: Vec::new(),
+            read_on: None,
         }
     }
     pub fn recording(&self) -> bool {
@@ -453,6 +503,7 @@ impl Bench {
         }
         self.channels = None;
         self.edges.clear();
+        self.read_on = None;
         self.state = following(0);
     }
     fn open(&mut self, path: PathBuf) {
@@ -1823,9 +1874,105 @@ impl Bench {
         ui.add_space(space::S);
     }
 
+    /// The main figures over the graph: the selection's, or the visible window's without one.
+    fn headline(&mut self, ui: &mut Ui) {
+        let Some(answer) = self.answer_now() else {
+            return;
+        };
+        let interval = self
+            .state
+            .selection
+            .clone()
+            .unwrap_or_else(|| answer.window.clone());
+        let read_on = self.read_on(&interval);
+        let Some(channels) = self.channels.as_ref() else {
+            return;
+        };
+        if channels.i.is_none() {
+            return;
+        }
+        let face = style::face(ui.ctx());
+        let (whose, statistics) = match &self.state.selection {
+            // The answer's selection is the one asked; one moved since waits for its own.
+            Some(selection) => (
+                "Selection",
+                answer
+                    .statistics
+                    .get(1)
+                    .filter(|s| s.interval == *selection),
+            ),
+            None => ("Window", answer.statistics.first()),
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = space::M;
+            for name in ["duration", "mean", "peak", "energy"] {
+                let (_, value) = READINGS
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .expect("a reading's name");
+                let words = if name == "duration" {
+                    whose.to_owned()
+                } else {
+                    sentence_case(name)
+                };
+                let figure = statistics
+                    .map_or_else(|| "…".to_owned(), |s| value(&Reading::new(s, channels)));
+                // One piece, so the line breaks between figures and never inside one.
+                let mut piece = egui::text::LayoutJob::default();
+                for part in [
+                    text(Role::Label, words + "  ").color(face.ink_2),
+                    text(Role::Figures, figure).color(face.ink),
+                ] {
+                    part.append_to(
+                        &mut piece,
+                        ui.style(),
+                        egui::FontSelection::Default,
+                        egui::Align::Center,
+                    );
+                }
+                ui.add(egui::Label::new(piece).extend());
+            }
+            let setting = channels.setting.map(|ma| format!("{ma} mA setting"));
+            let how: Vec<String> = read_on
+                .map(|read| read.word().to_owned())
+                .into_iter()
+                .chain(setting)
+                .collect();
+            if !how.is_empty() {
+                let how = text(Role::Label, how.join(", ")).color(face.ink_2);
+                ui.add(egui::Label::new(how).extend()).on_hover_text(
+                    "The current range these samples were read on, and what J16 to J18 were \
+                         set to.",
+                );
+            }
+        });
+        ui.add_space(space::S);
+    }
+
+    /// The range that read `interval`, from a finished recording's index. A recording still being
+    /// written would read its edges every frame.
+    fn read_on(&mut self, interval: &Range<i64>) -> Option<ReadOn> {
+        let low = self.channels.as_ref()?.low?;
+        if self.live.is_some() {
+            return None;
+        }
+        if let Some((at, read)) = &self.read_on
+            && at == interval
+        {
+            return *read;
+        }
+        let read = self
+            .viewer
+            .as_ref()?
+            .recording(|r| ReadOn::over(r, low, interval));
+        self.read_on = Some((interval.clone(), read));
+        read
+    }
+
     fn graph(&mut self, ui: &mut Ui) {
         let face = style::face(ui.ctx());
         self.toolbar(ui);
+        self.headline(ui);
         let (Some(viewer), Some(channels)) = (self.viewer.clone(), self.channels.as_ref()) else {
             let size = vec2(
                 ui.available_width(),
@@ -2584,6 +2731,69 @@ mod tests {
             ))
             .is_some()
         );
+    }
+
+    /// With a Pro connected, a recording's main figures are in view without scrolling the panel.
+    #[test]
+    fn the_main_figures_are_in_view_beside_a_pros_controls() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("captures").join("demo.tickwave");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write(&path, &messages(1000, 20_000, pulses, false, &[]));
+        let mut bench = Bench::new(dir.path());
+        bench.open(path.clone());
+        let (mut h, instance) = rig(bench);
+        h.state_mut()
+            .0
+            .receive(recording_status(&instance, &path, None));
+        settle(&mut h);
+        h.step();
+        for name in ["Window  ", "Mean  ", "Peak  ", "Energy  "] {
+            let figure = h.get_by_label_contains(name).rect();
+            assert!(figure.left() > SIDE && figure.bottom() < 200.0, "{name}");
+        }
+    }
+
+    /// The line over the graph reads the selection, with the range that read it.
+    #[test]
+    fn the_line_over_the_graph_names_the_range_a_selection_was_read_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stream = messages(1000, 20_000, pulses, false, &[]);
+        // The high range from 12 to 17 s, the first half second of it lost, and the low range
+        // around it.
+        stream.retain(|message| {
+            !matches!(message, Message::Pairs(p) if (12_000..12_500).contains(&p.first_sequence))
+        });
+        for message in &mut stream {
+            if let Message::Pairs(pairs) = message
+                && (12_000..17_000).contains(&pairs.first_sequence)
+            {
+                for pair in &mut pairs.pairs {
+                    pair.low = false;
+                }
+            }
+        }
+        let mut h = opened(dir.path(), &stream);
+        h.step();
+        assert!(h.query_by_label("Both ranges, 350 mA setting").is_some());
+        for (from, to, words) in [
+            (5.0, 6.0, "Low range, 350 mA setting"),
+            (15.0, 16.0, "High range, 350 mA setting"),
+            // One switch, inside the lost time, and then one there and one back.
+            (11.0, 13.0, "Both ranges, 350 mA setting"),
+            (14.0, 19.0, "Both ranges, 350 mA setting"),
+            (10.0, 18.0, "Both ranges, 350 mA setting"),
+        ] {
+            let selection = seconds(&h, from)..seconds(&h, to);
+            h.state_mut().select(selection);
+            until(&mut h, "the selection's answer", |b| {
+                b.selection_statistics().is_some()
+            });
+            h.step();
+            assert!(h.query_by_label(words).is_some(), "{from} s to {to} s");
+            let line = format!("Selection  {}", si(to - from, "s"));
+            assert!(h.query_by_label(&line).is_some(), "{line}");
+        }
     }
 
     /// A window that runs past the recording's end counts the time past it as unmeasured, so the

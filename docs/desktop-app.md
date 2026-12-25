@@ -76,6 +76,11 @@ and on a Pro without the measuring circuit, it has the pins alone.
 
 The graph shows current, voltage or power, with the DIO pins and any markers in rows of their own.
 
+Above it are the main figures for the part you can see: its length, the average and peak current, and
+the energy. Select an interval and they're for that interval. Beside them is the [current
+range](energy.md#the-two-current-ranges) it was read on, once the recording has ended, and what the
+[range jumpers](measure-current.md#set-the-range) were set to.
+
 | To | Do this |
 | --- | --- |
 | zoom in time | scroll or pinch. With the keyboard on the graph, press ↑ and ↓ |
