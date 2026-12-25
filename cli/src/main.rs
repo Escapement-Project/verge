@@ -1485,17 +1485,26 @@ fn batch<B: Bus + Sync, H: Http>(
         .map_err(|error| arm_refusal(&error))?;
     // One question arms the batch. Where the release has to be downloaded first, it asks before
     // the download, and says so.
-    let mut lead = Vec::new();
-    if filter.bootloaders {
-        lead.push(ISP_IDENTITY_WARNING.to_owned());
-    }
-    lead.push("The batch flashes each probe it takes without asking again.".to_owned());
+    let lead = |ours: bool| {
+        let mut lead = Vec::new();
+        lead.extend(
+            filter
+                .replaces_nxps("run `verge update --stock`")
+                .filter(|_| ours),
+        );
+        if filter.bootloaders {
+            lead.push(ISP_IDENTITY_WARNING.to_owned());
+        }
+        lead.push("The batch flashes each probe it takes without asking again.".to_owned());
+        lead
+    };
     let question = |what: &str| format!("{what} onto {}?", filter.describe());
     let mut asked = false;
     let loaded = load(&args.source, github, None, true, |what| {
         asked = true;
         confirm(
-            &lead,
+            // Only a release of ours is downloaded.
+            &lead(true),
             &question(&format!("Download {what}, and flash it")),
             args.yes,
         )
@@ -1506,7 +1515,12 @@ fn batch<B: Bus + Sync, H: Http>(
     }
     let armed = Armed::new(loaded, core_source, github.repo().clone());
     armed.check(&filter).map_err(|error| arm_refusal(&error))?;
-    let Armed { image, name, .. } = &armed;
+    let Armed {
+        image,
+        name,
+        version,
+        ..
+    } = &armed;
     log_image(image);
     let path = args.record.clone().unwrap_or_else(|| {
         let stamp = humantime::format_rfc3339_seconds(std::time::SystemTime::now())
@@ -1518,6 +1532,7 @@ fn batch<B: Bus + Sync, H: Http>(
         tracing::warn!("{ISP_IDENTITY_WARNING} Taking probes in ISP mode, as --yes says.");
     }
     if !asked {
+        let lead = lead(!version.is_stock());
         confirm(&lead, &question(&format!("Flash {name}")), args.yes)?;
     }
     let record = RecordWriter::open(&path)

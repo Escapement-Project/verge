@@ -678,6 +678,9 @@ fn a_batch_asks_once_and_says_what_it_takes() {
         .stderr(predicate::str::contains(
             "In ISP mode an MCU-Link looks like any other LPC55S69 board.",
         ))
+        .stderr(predicate::str::contains(
+            "This replaces NXP's firmware on each probe that runs it, and the probe's serial number changes. To go back, run `verge update --stock`",
+        ))
         .stderr(predicate::str::contains("Pass --yes"));
 }
 
@@ -689,7 +692,8 @@ fn ours_any_takes_ours_as_stock_below_takes_stock() {
         .failure()
         .stderr(predicate::str::contains(
             "every standalone MCU-Link running Verge or in ISP mode, attached from now on?",
-        ));
+        ))
+        .stderr(predicate::str::contains("This replaces NXP's firmware").not());
 }
 
 fn record_results(path: &std::path::Path) -> Vec<String> {

@@ -690,6 +690,15 @@ impl VergeApp {
         self.backend.send(Request::Detect);
     }
 
+    /// Whether `source` is NXP's firmware.
+    fn is_nxps(&self, source: &Source) -> bool {
+        match source {
+            Source::Stock(_) => true,
+            Source::Release(_) => false,
+            Source::File(_) => self.picked.as_ref().is_some_and(|p| p.version.is_stock()),
+        }
+    }
+
     fn selected_unit(&self) -> Option<&Unit> {
         let instance = self.selected.as_deref()?;
         self.units.iter().find(|u| u.device.instance == instance)
@@ -1781,13 +1790,9 @@ impl VergeApp {
             if let Some(unknown) = unknown {
                 question = format!("{unknown} {question}");
             }
-            let stock = match &source {
-                Source::Stock(_) => true,
-                Source::Release(_) => false,
-                Source::File(_) => self.picked.as_ref().is_some_and(|p| p.version.is_stock()),
-            };
+            let ours = !self.is_nxps(&source);
             if let Some(replaces) =
-                source::replaces_nxps(&unit, "pick NXP's firmware on this page").filter(|_| !stock)
+                source::replaces_nxps(&unit, "pick NXP's firmware on this page").filter(|_| ours)
             {
                 question = format!("{replaces}\n\n{question}");
             }

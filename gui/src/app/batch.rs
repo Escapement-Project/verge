@@ -570,6 +570,13 @@ impl VergeApp {
             if filter.bootloaders {
                 question = format!("{ISP_IDENTITY_WARNING} {question}");
             }
+            let ours = !self.is_nxps(&source);
+            if let Some(replaces) = filter
+                .replaces_nxps("pick NXP's firmware on the Probes page")
+                .filter(|_| ours)
+            {
+                question = format!("{replaces}\n\n{question}");
+            }
             edged(ui, Status::Attention, &question);
             ui.add_space(space::S);
             match answers(ui, "Confirm", Fill::lume(face), false) {

@@ -31,6 +31,8 @@ compatibility.
   wakes twice in it.
 - The average of a recording covers whole wake-up periods, in `verge` and verge-gui. A recording that
   stopped partway through one counted a wake-up too many or too few, which moved the battery life.
+- `verge batch` and verge-gui's Batch page say before they start that NXP's firmware is replaced, how
+  to go back, and that serial numbers change.
 - Compare in verge-gui sets whole recordings against each other, with the sleep, wake-ups and battery
   life of both side by side.
 - verge-gui shows the current asleep and awake, and the longest wake-up. "Show the longest" goes to

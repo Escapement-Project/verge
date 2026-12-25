@@ -1608,6 +1608,9 @@ fn a_batch_updates_units_as_they_arrive_and_records_each() {
     h.get_by_label_contains(
         " KiB), and flash it onto every standalone MCU-Link running NXP's firmware or Verge older than the image, attached from now on?",
     );
+    h.get_by_label_contains(
+        "This replaces NXP's firmware on each probe that runs it, and the probe's serial number changes. To go back, pick NXP's firmware on the Probes page",
+    );
     assert!(
         h.query_by_label_contains("looks like any other LPC55S69 board")
             .is_none()
@@ -2838,6 +2841,10 @@ fn another_image_closes_the_arming_question() {
         "Flash {STOCK} V3.172 onto every {}",
         Board::McuLink
     ));
+    assert!(
+        h.query_by_label_contains("This replaces NXP's firmware")
+            .is_none()
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
