@@ -1413,6 +1413,11 @@ fn pictures_of_the_fix_round(
     h.get_by_label("Battery life").scroll_to_me();
     steps(&mut h, 20);
     shoot(&mut h, "49b-bench-file-measurements");
+    // The selection's figures kept, over the whole window's.
+    press(&mut h, "Compare");
+    press(&mut h, "Clear");
+    steps(&mut h, 60);
+    shoot(&mut h, "49g-bench-compare");
     press(&mut h, "Discard…");
     steps(&mut h, 3);
     shoot(&mut h, "49c-bench-discard-question");

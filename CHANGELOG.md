@@ -14,6 +14,8 @@ compatibility.
   or select. It also says which current range read it, and what the range jumpers were set to.
 - verge-gui finds the times your board woke up: how often, for how long, and the charge each took. It
   also works out how long a battery lasts at the average current.
+- Compare in verge-gui keeps a recording's figures over the graph while you open another one, and says
+  how much the average current changed.
 
 ### Changed
 

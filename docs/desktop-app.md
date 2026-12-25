@@ -118,6 +118,16 @@ Type your battery's capacity and Battery life says how long it lasts at the inte
 current. Pick an interval that covers a few whole rounds of waking and sleeping. A real battery gives
 somewhat less, because it also loses charge by itself.
 
+### Compare two recordings
+
+To see what a change to your board or its firmware did, open the recording from before it and press
+Compare. Its figures stay over the graph. Open the recording from after the change, and you have both
+lines there, with how much the average current went up or down. Hover over the kept line to see which
+recording it came from. Press Compare again to let go of it.
+
+With an interval selected, Compare keeps that interval's figures, so you can also compare two parts
+of one recording.
+
 ### Keeping and exporting
 
 Recordings stay in a `captures` folder in the data folder until you press Discard, which deletes the

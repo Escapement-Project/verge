@@ -179,6 +179,56 @@ impl ReadOn {
     }
 }
 
+/// The readings the line over the graph has, the interval's length first.
+const MAIN: [&str; 4] = ["duration", "mean", "peak", "energy"];
+const HOW: &str = "The current range these samples were read on, and what J16 to J18 were set to.";
+
+/// One interval's main figures, as the line over the graph shows them.
+struct Figures {
+    whose: &'static str,
+    values: [String; MAIN.len()],
+    mean: Option<f64>,
+    /// The range that read it and the jumpers' setting.
+    how: String,
+    /// Which part of which recording it is.
+    about: String,
+}
+impl Figures {
+    fn line(&self, ui: &mut Ui, whose: &str, note: &str, hover: &str) {
+        let face = style::face(ui.ctx());
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = space::M;
+            for (name, value) in MAIN.into_iter().zip(&self.values) {
+                let words = if name == MAIN[0] {
+                    whose.to_owned()
+                } else {
+                    sentence_case(name)
+                };
+                // One piece, so the line breaks between figures and never inside one.
+                let mut piece = egui::text::LayoutJob::default();
+                for part in [
+                    text(Role::Label, words + "  ").color(face.ink_2),
+                    text(Role::Figures, value).color(face.ink),
+                ] {
+                    part.append_to(
+                        &mut piece,
+                        ui.style(),
+                        egui::FontSelection::Default,
+                        egui::Align::Center,
+                    );
+                }
+                ui.add(egui::Label::new(piece).extend())
+                    .on_hover_text(&self.about);
+            }
+            if !note.is_empty() {
+                let note = text(Role::Label, note).color(face.ink_2);
+                ui.add(egui::Label::new(note).extend()).on_hover_text(hover);
+            }
+        });
+        ui.add_space(space::S);
+    }
+}
+
 /// The wake-ups of the intervals the panel measures, found on a thread of their own. Dropping it
 /// stops the thread at its next look.
 struct Waking {
@@ -278,6 +328,8 @@ pub struct Bench {
     /// The range that read an interval of the open recording, for the last one asked.
     read_on: Option<(Range<i64>, Option<ReadOn>)>,
     waking: Option<Waking>,
+    /// Figures kept to compare with, whichever recording is open since.
+    compared: Option<Figures>,
     /// The battery whose life the panel works out, in mAh.
     battery: f64,
 }
@@ -330,6 +382,7 @@ impl Bench {
             edges: Vec::new(),
             read_on: None,
             waking: None,
+            compared: None,
             battery: 220.0,
         }
     }
@@ -1878,6 +1931,24 @@ impl Bench {
             {
                 self.asking = Some(Question::Discard(path));
             }
+            let comparing = self.compared.is_some();
+            ui.add_enabled_ui(comparing || (open && pairs), |ui| {
+                if choice(ui, "Compare", comparing)
+                    .on_hover_text(if comparing {
+                        "Lets go of the figures kept over the graph."
+                    } else {
+                        "Keeps these figures over the graph, to compare another recording or \
+                         another part of this one with."
+                    })
+                    .clicked()
+                {
+                    self.compared = if comparing {
+                        None
+                    } else {
+                        self.figures().filter(|figures| figures.mean.is_some())
+                    };
+                }
+            });
             // The name takes what is left of the line, and is cut short first.
             if let Some(path) = &self.path {
                 ui.add_space(space::S);
@@ -1992,24 +2063,32 @@ impl Bench {
         ui.add_space(space::S);
     }
 
-    /// The main figures over the graph: the selection's, or the visible window's without one.
+    /// The main figures over the graph: the selection's, or the visible window's without one, and
+    /// under them the ones kept to compare with.
     fn headline(&mut self, ui: &mut Ui) {
-        let Some(answer) = self.answer_now() else {
-            return;
-        };
+        let now = self.figures();
+        if let Some(figures) = &now {
+            figures.line(ui, figures.whose, &figures.how, HOW);
+        }
+        if let Some(kept) = &self.compared {
+            let change = now
+                .and_then(|now| Some(now.mean? / kept.mean?))
+                .map_or_else(String::new, change);
+            kept.line(ui, "Compared", &change, &kept.about);
+        }
+    }
+
+    /// What the line over the graph says of the selection, or of the visible window without one.
+    fn figures(&mut self) -> Option<Figures> {
+        let answer = self.answer_now()?;
         let interval = self
             .state
             .selection
             .clone()
             .unwrap_or_else(|| answer.window.clone());
         let read_on = self.read_on(&interval);
-        let Some(channels) = self.channels.as_ref() else {
-            return;
-        };
-        if channels.i.is_none() {
-            return;
-        }
-        let face = style::face(ui.ctx());
+        let channels = self.channels.as_ref()?;
+        channels.i?;
         let (whose, statistics) = match &self.state.selection {
             // The answer's selection is the one asked; one moved since waits for its own.
             Some(selection) => (
@@ -2021,50 +2100,45 @@ impl Bench {
             ),
             None => ("Window", answer.statistics.first()),
         };
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = space::M;
-            for name in ["duration", "mean", "peak", "energy"] {
-                let (_, value) = READINGS
-                    .iter()
-                    .find(|(n, _)| *n == name)
-                    .expect("a reading's name");
-                let words = if name == "duration" {
-                    whose.to_owned()
-                } else {
-                    sentence_case(name)
-                };
-                let figure = statistics
-                    .map_or_else(|| "…".to_owned(), |s| value(&Reading::new(s, channels)));
-                // One piece, so the line breaks between figures and never inside one.
-                let mut piece = egui::text::LayoutJob::default();
-                for part in [
-                    text(Role::Label, words + "  ").color(face.ink_2),
-                    text(Role::Figures, figure).color(face.ink),
-                ] {
-                    part.append_to(
-                        &mut piece,
-                        ui.style(),
-                        egui::FontSelection::Default,
-                        egui::Align::Center,
-                    );
-                }
-                ui.add(egui::Label::new(piece).extend());
-            }
-            let setting = channels.setting.map(|ma| format!("{ma} mA setting"));
-            let how: Vec<String> = read_on
-                .map(|read| read.word().to_owned())
-                .into_iter()
-                .chain(setting)
-                .collect();
-            if !how.is_empty() {
-                let how = text(Role::Label, how.join(", ")).color(face.ink_2);
-                ui.add(egui::Label::new(how).extend()).on_hover_text(
-                    "The current range these samples were read on, and what J16 to J18 were \
-                         set to.",
-                );
-            }
+        let reading = statistics.map(|s| Reading::new(s, channels));
+        let values = MAIN.map(|name| {
+            let (_, value) = READINGS
+                .iter()
+                .find(|(n, _)| *n == name)
+                .expect("a reading's name");
+            reading.as_ref().map_or_else(|| "…".to_owned(), value)
         });
-        ui.add_space(space::S);
+        let setting = channels.setting.map(|ma| format!("{ma} mA setting"));
+        let how: Vec<String> = read_on
+            .map(|read| read.word().to_owned())
+            .into_iter()
+            .chain(setting)
+            .collect();
+        let how = how.join(", ");
+        let name = self
+            .path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .unwrap_or_default()
+            .to_string_lossy();
+        let mut about = format!(
+            "{name}, {} to {}",
+            marker_time(channels.seconds(interval.start)),
+            marker_time(channels.seconds(interval.end))
+        );
+        if let Some(volts) = reading.as_ref().and_then(|r| r.voltage?.mean()) {
+            about += &format!(". {}", si(volts, "V"));
+        }
+        if !how.is_empty() {
+            about += &format!(". {how}");
+        }
+        Some(Figures {
+            whose,
+            values,
+            mean: reading.and_then(|r| r.current?.mean()),
+            how,
+            about,
+        })
     }
 
     /// The range that read `interval`, from a finished recording's index. A recording still being
@@ -2588,6 +2662,23 @@ const WAKE_UPS: [(&str, WakeUpValue); 4] = [
     }),
 ];
 
+/// The mean now over the one compared with, in words.
+fn change(ratio: f64) -> String {
+    if !ratio.is_finite() || ratio <= 0.0 {
+        return String::new();
+    }
+    let percent = (ratio - 1.0) * 100.0;
+    if percent.abs() < 0.05 {
+        "Mean now the same".into()
+    } else if ratio >= 2.0 {
+        format!("Mean now {ratio:.1} times as much")
+    } else if percent > 0.0 {
+        format!("Mean now {percent:.1} % higher")
+    } else {
+        format!("Mean now {:.1} % lower", -percent)
+    }
+}
+
 /// How long a battery of `mah` lasts at `amps`, in the unit that suits it.
 fn battery_life(mah: f64, amps: f64) -> String {
     if amps <= 0.0 {
@@ -2956,6 +3047,55 @@ mod tests {
             (220.0, 0.0, "–"),
         ] {
             assert_eq!(battery_life(mah, amps), words);
+        }
+    }
+
+    /// Figures kept from one recording stand over the graph of the next, with what changed.
+    #[test]
+    fn compare_keeps_a_recordings_figures_over_the_next_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        // 5 mA less the divider's 5 µA, then a fifth less.
+        let code = |ma: f64| ((ma + 0.005) / 350.0 * 65535.0).round() as u16;
+        let mut h = opened(
+            dir.path(),
+            &messages(1000, 20_000, |_| code(5.0), false, &[]),
+        );
+        let after = dir.path().join("captures").join("after.tickwave");
+        write(&after, &messages(1000, 5_000, |_| code(4.0), false, &[]));
+        h.step();
+        click(&mut h, "Compare");
+        h.step();
+        assert!(h.query_by_label("Compared  10.00 s").is_some());
+        assert!(h.query_by_label("Mean now the same").is_some());
+
+        h.state_mut().open(after);
+        settle(&mut h);
+        h.step();
+        assert!(h.query_by_label("Window  5.000 s").is_some());
+        assert!(h.query_by_label("Compared  10.00 s").is_some());
+        assert_eq!(h.query_all_by_label_contains("Mean  ").count(), 2);
+        assert!(h.query_by_label("Mean now 20.0 % lower").is_some());
+        let about = &h.state().compared.as_ref().unwrap().about;
+        assert_eq!(
+            about,
+            "demo.tickwave, 10 s to 20 s. 3.300 V. Low range, 350 mA setting"
+        );
+
+        click(&mut h, "Compare");
+        h.step();
+        assert!(h.query_by_label_contains("Compared").is_none());
+    }
+
+    #[test]
+    fn a_change_reads_as_a_share_or_a_multiple() {
+        for (ratio, words) in [
+            (0.5, "Mean now 50.0 % lower"),
+            (1.1, "Mean now 10.0 % higher"),
+            (1.0001, "Mean now the same"),
+            (3.0, "Mean now 3.0 times as much"),
+            (f64::INFINITY, ""),
+        ] {
+            assert_eq!(change(ratio), words);
         }
     }
 
