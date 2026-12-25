@@ -1653,18 +1653,13 @@ impl VergeApp {
                     }
                     ui.add_space(space::M);
                 }
-                ui.label(text(Role::Display, "Nothing").color(face.ink_2));
-                ui.label(
-                    text(
-                        Role::Instruction,
-                        if self.units.is_empty() {
-                            "Plug in an MCU-Link"
-                        } else {
-                            "Pick a probe"
-                        },
-                    )
-                    .color(face.ink),
-                );
+                let (state, instruction) = if self.units.is_empty() {
+                    ("Nothing", "Plug in an MCU-Link")
+                } else {
+                    ("Unplugged", "Plug the probe back in, or pick another")
+                };
+                ui.label(text(Role::Display, state).color(face.ink_2));
+                ui.label(text(Role::Instruction, instruction).color(face.ink));
                 if self.units.is_empty() && cfg!(target_os = "linux") {
                     ui.add_space(space::M);
                     udev_rules(
@@ -1788,7 +1783,7 @@ impl VergeApp {
             if let Some(replaces) =
                 source::replaces_nxps(&unit, "pick NXP's firmware on this page").filter(|_| !stock)
             {
-                question = format!("{replaces} {question}");
+                question = format!("{replaces}\n\n{question}");
             }
             edged(ui, Status::Attention, &question);
             ui.add_space(space::S);

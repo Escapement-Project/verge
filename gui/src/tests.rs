@@ -1917,7 +1917,7 @@ fn a_question_about_a_unit_that_left_is_withdrawn() {
     h.run_steps(3);
     assert!(h.query_by_label("Confirm").is_none());
     assert!(h.query_by_label("Update to v0.3.0").is_none());
-    h.get_by_label("Pick a probe");
+    h.get_by_label("Plug the probe back in, or pick another");
 }
 
 /// A probe shows up when it's plugged in and goes when it's pulled out, with nothing pressed.
@@ -1949,7 +1949,7 @@ fn a_probe_that_comes_back_is_selected_again() {
         .click();
     until(&mut h, "Install Verge v0.3.0");
     bus.unplug(second);
-    until(&mut h, "Pick a probe");
+    until(&mut h, "Plug the probe back in, or pick another");
     bus.plug_back_later(Duration::ZERO, second);
     until(&mut h, "Install Verge v0.3.0");
 }
