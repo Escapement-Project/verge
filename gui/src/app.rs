@@ -143,6 +143,8 @@ impl Operation {
 }
 
 struct Ended {
+    /// It has been on the screen.
+    shown: bool,
     kind: Kind,
     result: Result<Done, JobError>,
     target: String,
@@ -703,7 +705,9 @@ impl VergeApp {
             }
             Event::Changed(units) => {
                 // A result that told the user to unplug the probe is done with once it is back.
-                if self.list(units) && self.ended.as_ref().is_some_and(|e| e.result.is_ok()) {
+                // While the window is hidden no frame is drawn, and all of this comes in the next one.
+                let done_with = |e: &Ended| e.shown && e.result.is_ok();
+                if self.list(units) && self.ended.as_ref().is_some_and(done_with) {
                     self.ended = None;
                 }
             }
@@ -842,6 +846,7 @@ impl VergeApp {
                 }
             }
             self.ended = Some(Ended {
+                shown: false,
                 kind: job.kind,
                 failed,
                 result,
@@ -1604,7 +1609,8 @@ impl VergeApp {
             }
             return;
         }
-        if let Some(ended) = &self.ended {
+        if let Some(ended) = &mut self.ended {
+            ended.shown = true;
             Self::result(ui, ended);
             ui.add_space(space::L);
             // Flashed, and back in ISP mode because its jumper is still fitted: once it is off, a

@@ -12,13 +12,13 @@ use egui::{Color32, Role, ViewportCommand, ViewportEvent, ViewportId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use escapement_tickwave_desktop::{DAY, FOCUS_WIDTH, NIGHT, set_desktop_face, set_motion};
-use escapement_verge_probe::Unit;
 use escapement_verge_probe::cache::Cache;
 use escapement_verge_probe::release::{Download, GitHub, Repo};
 use escapement_verge_probe::sim::http::SimHttp;
 use escapement_verge_probe::sim::{SimBus, SimFirmware, firmware_srecord};
 use escapement_verge_probe::update::Outcome;
 use escapement_verge_probe::version::StockVersion;
+use escapement_verge_probe::{Unit, detect};
 
 use crate::app::{Config, STOCK, VergeApp};
 use crate::log::Log;
@@ -378,7 +378,7 @@ fn a_program_for_another_chip_is_sent_to_a_debugger() {
 /// A window whose backend the test drives by hand, showing the one unit of `scenario`.
 fn manual_app(scenario: &str, release: bool) -> (VergeApp, Shared) {
     let bus = SimBus::scenario(scenario).unwrap();
-    let units: Vec<Unit> = escapement_verge_probe::detect(&bus).unwrap();
+    let units: Vec<Unit> = detect(&bus).unwrap();
     let backend: Shared = Arc::new(Mutex::new(Manual::default()));
     {
         let mut manual = backend.lock().unwrap();
@@ -1882,7 +1882,7 @@ fn a_question_about_a_unit_that_left_is_withdrawn() {
     let bus = SimBus::default();
     bus.add_ours("v0.2.0");
     bus.add_ours("v0.2.0");
-    let units: Vec<Unit> = escapement_verge_probe::detect(&bus).unwrap();
+    let units: Vec<Unit> = detect(&bus).unwrap();
     assert_eq!(units.len(), 2);
     let backend: Shared = Arc::new(Mutex::new(Manual::default()));
     {
@@ -1942,10 +1942,7 @@ fn a_probe_that_comes_back_is_selected_again() {
     let bus = SimBus::default();
     bus.add_ours("v0.2.0");
     let second = bus.add_stock("3.172");
-    let serial = escapement_verge_probe::detect(&bus).unwrap()[second]
-        .serial()
-        .unwrap()
-        .to_owned();
+    let serial = detect(&bus).unwrap()[second].serial().unwrap().to_owned();
     let mut h = harness(sim_app(bus.clone(), vec![]));
     until(&mut h, "Update to v0.3.0");
     h.get_by_role_and_label(Role::ListBoxOption, &serial)
@@ -1985,6 +1982,27 @@ fn a_result_goes_once_its_advice_was_followed() {
     bus.plug_back_later(Duration::ZERO, 0);
     until(&mut h, "1");
     h.get_by_label("Failed");
+}
+
+/// A hidden window draws no frame, so a result and the probe's restart after it can come in one.
+/// The result is there until it was seen.
+#[test]
+fn a_result_waits_for_a_window_that_was_hidden() {
+    let (app, backend) = manual_app("ours", true);
+    let units = detect(&SimBus::scenario("ours").unwrap()).unwrap();
+    let mut h = harness(app);
+    until(&mut h, "Update to v0.3.0");
+    press(&mut h, "Update to v0.3.0");
+    press(&mut h, "Confirm");
+    let restart = [Event::Changed(vec![]), Event::Changed(units)];
+    let finished = Event::Install(InstallEvent::Finished(Ok(Outcome::JumperStillFitted)));
+    let queue = |events: Vec<Event>| backend.lock().unwrap().queued.extend(events);
+    queue([finished].into_iter().chain(restart.clone()).collect());
+    h.run_steps(3);
+    h.get_by_label("Flashed");
+    queue(restart.to_vec());
+    h.run_steps(3);
+    assert!(h.query_by_label("Flashed").is_none());
 }
 
 #[test]
