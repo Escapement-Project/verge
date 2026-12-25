@@ -1726,27 +1726,37 @@ fn energy_says_when_another_program_holds_the_probe() {
 /// CMSIS-DAP, and says what it says over CMSIS-DAP.
 #[test]
 fn power_energy_and_dio_work_while_a_debugger_holds_the_probe() {
-    for args in [
-        &["dio"][..],
-        &["dio", "--high", "dio0,2", "--low", "1"],
-        &["power"],
-        &["power", "on"],
-        &["energy", "start", "--rate", "2000"],
-        &["energy", "latest"],
-        &["energy", "total"],
-        &["energy", "stop"],
-        &["energy", "calibration"],
-        &["energy", "watch", "--for", "200ms"],
+    let idle = ["ours-pro-powered", "ours-pro-debugger"];
+    let capturing = ["ours-pro-energy", "ours-pro-energy-debugger"];
+    // The capture goes on between two commands, so its count of samples differs.
+    let uncounted = |text: Vec<u8>| {
+        let count = |word: &str| word.trim_end_matches(".\n").parse().unwrap_or(0) > 10_000;
+        let text = String::from_utf8(text).unwrap();
+        let words = text.split(' ').map(|w| if count(w) { "many" } else { w });
+        words.collect::<Vec<_>>().join(" ")
+    };
+    for (scenarios, args) in [
+        (idle, &["dio"][..]),
+        (idle, &["dio", "--high", "dio0,2", "--low", "1"]),
+        (idle, &["power"]),
+        (idle, &["power", "on"]),
+        (idle, &["energy", "start", "--rate", "2000"]),
+        (capturing, &["energy", "latest"]),
+        (capturing, &["energy", "total"]),
+        (capturing, &["energy", "stop"]),
+        (idle, &["energy", "calibration"]),
+        (idle, &["energy", "watch", "--for", "200ms"]),
     ] {
-        let [free, held] = ["ours-pro-powered", "ours-pro-debugger"].map(|scenario| {
+        let [free, held] = scenarios.map(|scenario| {
             let output = tool(scenario).args(args).output().unwrap();
             (
                 output.status.code(),
-                String::from_utf8(output.stdout).unwrap(),
+                uncounted(output.stdout),
                 String::from_utf8(output.stderr).unwrap(),
             )
         });
         assert_eq!(held, free, "{args:?}");
+        assert_eq!(held.0, Some(0), "{args:?}: {}", held.2);
     }
 }
 
