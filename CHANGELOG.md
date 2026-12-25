@@ -7,6 +7,8 @@ compatibility.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
 ### Added
 
 - `verge energy show FILE` says what a recording holds: the average current, the current asleep and
@@ -182,7 +184,8 @@ Works with the Verge firmware v0.2.0, and with v0.1.0.
 
 The first release.
 
-[Unreleased]: https://github.com/Escapement-Project/verge/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Escapement-Project/verge/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Escapement-Project/verge/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Escapement-Project/verge/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Escapement-Project/verge/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Escapement-Project/verge/compare/v0.2.0...v0.3.0

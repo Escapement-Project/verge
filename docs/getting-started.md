@@ -145,6 +145,6 @@ verge checks the firmware for you. If you also want to check verge itself, each 
 name of your archive in place of this one:
 
 ```
-minisign -V -m verge-v0.5.0-x86_64-linux.tar.gz \
+minisign -V -m verge-v0.6.0-x86_64-linux.tar.gz \
     -P RWRMeVBkfEs9OaKwx3TuHvAtEsmPjKFgKkqGmHxmqqPm/Lj5Uup2/eQX
 ```
