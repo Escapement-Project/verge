@@ -2114,8 +2114,9 @@ fn energy_record_fails_when_nothing_fed_the_target() {
     record(&[]).code(1);
     let csv = std::fs::read_to_string(&out).unwrap();
     assert!(csv.lines().count() > 100, "the file is kept: {csv}");
-    // Its pins may be what the recording was for.
+    // Its pins or the analog input may be what the recording was for.
     record(&["--dio", "3"]).success();
+    record(&["--analog"]).success();
 }
 
 /// A script that asked for 5 s must not take 1 s of it for the whole. The file is kept.
@@ -2168,16 +2169,17 @@ fn energy_show_does_not_vouch_for_a_pin_whose_edges_were_lost() {
     }
 }
 
-/// A capture keeps the rate and ranges it was started with, so a recording that names its own
-/// would be another one than was asked for.
+/// A capture keeps the rate, the ranges and the analog input it was started with, so a recording
+/// that names its own would be another one than was asked for.
 #[test]
-fn energy_refuses_a_rate_or_range_for_a_running_capture() {
+fn energy_refuses_settings_a_running_capture_was_not_started_with() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("earlier.csv");
     std::fs::write(&out, "an earlier recording").unwrap();
     for (asked, named) in [
         (&["--rate", "25k"][..], "Leave out --rate to"),
         (&["--range", "auto"], "Leave out --range to"),
+        (&["--analog"], "Leave out --analog to"),
     ] {
         tool("ours-pro-energy")
             .args(["energy", "record", "--for", "200ms", "--out"])
@@ -2192,6 +2194,101 @@ fn energy_refuses_a_rate_or_range_for_a_running_capture() {
             "an earlier recording"
         );
     }
+}
+
+/// `--analog` puts the input's reading beside each sample, and the recording ends with what it
+/// read. Without it, neither is there.
+#[test]
+fn energy_record_takes_the_analog_input_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("wake.csv");
+    let record = |options: &[&str]| {
+        let output = tool("ours-pro-powered")
+            .args(["energy", "record", "--dio", "3", "--for", "300ms", "--out"])
+            .arg(&out)
+            .args(options)
+            .assert()
+            .success()
+            .get_output()
+            .stderr
+            .clone();
+        let csv = std::fs::read_to_string(&out).unwrap();
+        (String::from_utf8(output).unwrap(), csv)
+    };
+    let (said, csv) = record(&["--analog"]);
+    let mut lines = csv.lines();
+    assert_eq!(
+        lines.next(),
+        Some("sequence,time_ns,millivolts,nanoamps,range,analog_microvolts,dio3,dio_gap")
+    );
+    let read: Vec<f64> = lines
+        .filter(|line| !line.starts_with(','))
+        .map(|line| line.split(',').nth(5).unwrap().parse::<f64>().unwrap() * 1e-6)
+        .collect();
+    let lowest = read.iter().copied().fold(f64::MAX, f64::min);
+    let highest = read.iter().copied().fold(0.0, f64::max);
+    let mean = read.iter().sum::<f64>() / read.len() as f64;
+    assert!(highest > lowest + 0.5, "{lowest} to {highest}");
+    let line =
+        format!("\nThe analog input read {lowest:.2} to {highest:.2} V, {mean:.2} V on average.\n");
+    assert!(said.contains(&line), "{line}{said}");
+
+    let (said, csv) = record(&[]);
+    assert!(csv.starts_with("sequence,time_ns,millivolts,nanoamps,range,dio3,dio_gap\n"));
+    assert!(!said.contains("The analog input"), "{said}");
+}
+
+/// `show` says of a recording with the analog input what the recording said as it ended.
+#[test]
+fn energy_show_says_what_the_analog_input_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("wake.tickwave");
+    let recorded = tool("ours-pro-powered")
+        .args(["energy", "record", "--analog", "--for", "300ms", "--out"])
+        .arg(&out)
+        .assert()
+        .success();
+    let ended = String::from_utf8(recorded.get_output().stderr.clone()).unwrap();
+    let read: Vec<&str> = ended
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("The analog input read ")?
+                .strip_suffix('.')
+        })
+        .collect();
+    assert_eq!(read.len(), 1, "{ended}");
+    assert!(!ended.contains("AIN"), "said twice: {ended}");
+    Command::cargo_bin("verge")
+        .unwrap()
+        .args(["energy", "show"])
+        .arg(&out)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!(
+            "\n  AIN        {}\n",
+            read[0]
+        )));
+}
+
+/// A build from before the analog input is named as old, before a capture starts or a file is
+/// touched.
+#[test]
+fn energy_record_refuses_the_analog_input_on_an_old_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("earlier.csv");
+    std::fs::write(&out, "an earlier recording").unwrap();
+    tool("ours-pro-no-analog")
+        .args(["energy", "record", "--analog", "--for", "200ms", "--out"])
+        .arg(&out)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "which predates the analog input: update it first",
+        ));
+    assert_eq!(
+        std::fs::read_to_string(&out).unwrap(),
+        "an earlier recording"
+    );
 }
 
 /// A recording says what it holds as it ends, and `show` says the same of the file later. A script

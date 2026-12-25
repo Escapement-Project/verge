@@ -396,6 +396,7 @@ shows how to wire it.
 | `--out FILE` | `record` | the file. Its ending picks the format: `.tickwave`, `.sr` for PulseView, or `.csv` |
 | `--csv`, `--tickwave` | `record` | the format, for a name that doesn't say. `--out - --csv` writes to stdout |
 | `--dio PINS` | `record` | records the DIO pins too: `0,3`, `dio0` to `dio3`, or `all` |
+| `--analog` | `record` | records the voltage on J19 pin 12 too, from 0 to 3.3 V. [What it can follow](energy.md#the-analog-input) |
 | `--battery CAPACITY` | `show` | says how long a battery lasts at the average current. Takes `220mAh` or `2.5Ah` |
 | `--max-mean CURRENT` | `show` | exits with status 4 if the average current is over this. Takes `250uA` or `1.5mA` |
 
@@ -404,9 +405,10 @@ replaces a capture that's running. If the last calibration failed, or J18 has mo
 calibrates first. That cuts the power through J9 for about 0.2 s, so your board may restart.
 
 `watch` and `record` join a capture that's already running, with the rate and range it has, and
-leave it running when they end. They refuse if you ask for another rate or range, and stop only a
-capture they started. Where there's no terminal, `watch` prints a line for each reading instead of
-graphs. If the last capture ended with a fault, `watch` shows its total, then starts a new one.
+leave it running when they end. They refuse `--rate` and `--range` then, and `record` refuses
+`--analog` if the capture runs without it. They stop only a capture they started. Where there's no
+terminal, `watch` prints a line for each reading instead of graphs. If the last capture ended with a
+fault, `watch` shows its total, then starts a new one.
 
 `show` reads a tickwave recording and needs no probe. It prints the length, the energy, the average
 and the peak. If the board sleeps and wakes, it adds what the board draws asleep and awake, and how
@@ -415,9 +417,9 @@ follow. [How wake-ups are found](energy.md#how-wake-ups-are-found) has the detai
 the figures for the current too, after it writes a tickwave recording.
 
 `record` fails if the voltage read 0 V throughout, because nothing fed your board and the current
-says nothing. With `--dio` it succeeds, since the pins need no supply. `show` warns about such a
-recording, and fails if you asked for `--battery` or `--max-mean`. It does the same if more than a
-tenth of the recording was [under range](energy.md#the-two-current-ranges), and warns if the
+says nothing. With `--dio` or `--analog` it succeeds, since those need no supply. `show` warns about
+such a recording, and fails if you asked for `--battery` or `--max-mean`. It does the same if more
+than a tenth of the recording was [under range](energy.md#the-two-current-ranges), and warns if the
 recording broke off.
 
 `record` also fails if the capture failed, or ended before the time you gave with `--for`. It keeps

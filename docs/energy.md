@@ -68,6 +68,23 @@ below it.
 Either way, a sample read on the high range below that limit is marked under range. An `auto`
 capture has a few after each fall, before it switches down.
 
+## The analog input
+
+`verge energy record --analog` also records the voltage on [J19 pin
+12](https://escapement-project.github.io/verge/docs/pins-and-jumpers/#pro-J19), from 0 to 3.3 V, so
+you can see what a signal on your board did as the current changed.
+
+- It loads your signal with 100 kΩ. A source of 1 kΩ reads 1% low, and one of 10 kΩ reads 9% low.
+- It draws 33 µA from a 3.3 V signal. If J9 feeds that signal, the 33 µA is part of the current you
+  measure, which spoils a sleep reading.
+- It follows signals up to about 6 kHz, however fast you sample.
+- It's read just after the voltage and current: 29 µs after at 25,000 samples a second, and 220 µs
+  after at 1,000.
+- At 62,500 and 100,000 samples a second, the probe averages half as many readings of the voltage
+  and current to make room for it, so those two are noisier.
+- With nothing connected it reads 0 V, and it may not read the last tens of millivolts above that.
+- It isn't calibrated, and we haven't tried it on hardware yet.
+
 ## How wake-ups are found
 
 `verge energy show`, `verge energy record` and the desktop app find your board's wake-ups in the
@@ -91,12 +108,14 @@ tickwave recording.
 ### `.tickwave`
 
 Holds the voltage, the current and the power, each sample's range and under-range mark, the DIO pins
-you asked for, and the markers. A crash loses about the last second at most.
+you asked for, and the markers. With `--analog`, it has the analog input as `AIN`. A crash loses
+about the last second at most.
 
 ### `.sr`, for PulseView
 
 Has two analog channels, `V` in volts and `mA` in milliamps. The format has no units, so PulseView
-calls both volts. It also has logic channels:
+calls both volts. With `--analog`, a third one, `AIN`, has the analog input in volts. It also has
+logic channels:
 
 | Channel | High where |
 | --- | --- |
@@ -114,7 +133,8 @@ again there drops them, so keep the original.
 ### `.csv`
 
 Has one line for each sample: its sequence number, its time in ns since the recording's start,
-millivolts, nanoamps, and the range: `low`, `high`, or `under` for one marked under range.
+millivolts, nanoamps, and the range: `low`, `high`, or `under` for one marked under range. With
+`--analog`, `analog_microvolts` follows, the analog input in microvolts.
 
 With `--dio`, the levels of the pins follow, then `dio_gap`. Each edge is a line of its own, in time
 order. Where the levels aren't known, `dio_gap` is 1 and the levels are empty.

@@ -163,8 +163,8 @@ pub enum EnergyCommand {
     ///
     /// Each DIO pin --dio names is recorded too. Ctrl-C ends the recording.
     ///
-    /// Fails if the voltage was 0 V from start to end, unless it recorded pins: nothing fed the
-    /// target, so there is nothing to measure. The file is kept.
+    /// Fails if the voltage was 0 V from start to end, unless it recorded pins or the analog input:
+    /// nothing fed the target, so there is nothing to measure. The file is kept.
     Record {
         /// The file to write. `-` writes CSV to stdout.
         #[arg(long, value_name = "FILE")]
@@ -200,6 +200,12 @@ pub enum EnergyCommand {
         /// shorter than a sample to one sample; CSV gives each edge's time.
         #[arg(long, value_name = "PINS", value_delimiter = ',', value_parser = dio::parse_pin)]
         dio: Vec<u8>,
+        /// Record the Pro's analog input too: the voltage on J19 pin 12, from 0 to 3.3 V, read just
+        /// after each sample. A tickwave recording and a sigrok session have it as the analog
+        /// channel AIN, and CSV as microvolts in a column after the range. Refused while a capture
+        /// runs without it.
+        #[arg(long)]
+        analog: bool,
         #[command(flatten)]
         range: RangeArg,
     },
@@ -338,19 +344,26 @@ fn unpowered<T: VergeTransport + ?Sized>(pro: &mut VergeControl<'_, T>) -> &'sta
 /// The highest voltage, in millivolts, that a target without a supply still reads.
 const UNPOWERED_MILLIVOLTS: u32 = 100;
 
-/// The refusal for a build without the capture commands this tool uses, named plainly as the other
-/// refusals for old builds are. The command was not sent.
+/// The refusal for a build without the capture commands this tool uses.
 fn old_build<T: VergeTransport + ?Sized>(
     pro: &mut VergeControl<'_, T>,
     name: &str,
+) -> anyhow::Error {
+    predates(pro, name, "the capture commands this tool uses")
+}
+
+/// The refusal for a build from before `what`, named plainly as the other refusals for old builds
+/// are. The command was not sent.
+fn predates<T: VergeTransport + ?Sized>(
+    pro: &mut VergeControl<'_, T>,
+    name: &str,
+    what: &str,
 ) -> anyhow::Error {
     let build = pro.info().ok().flatten().map_or_else(
         || "a Verge build".to_owned(),
         |info| format!("build {}", info.firmware),
     );
-    anyhow::anyhow!(
-        "{name} runs {build}, which predates the capture commands this tool uses: update it first"
-    )
+    anyhow::anyhow!("{name} runs {build}, which predates {what}: update it first")
 }
 
 /// An energy command's error, for a command that changes the capture.
@@ -575,6 +588,7 @@ pub fn energy<B: Bus>(
             csv,
             tickwave,
             dio,
+            analog,
             range,
         } => {
             let flag = match (csv, tickwave) {
@@ -589,6 +603,7 @@ pub fn energy<B: Bus>(
                 format: record::format_for(out, flag)?,
                 dio: dio.iter().fold(0, |mask, pin| mask | pin),
                 range: range.range,
+                analog: *analog,
             };
             record(bus, serial, &options, cancel)
         }
@@ -645,6 +660,9 @@ fn record<B: Bus>(
             say(&line);
         }
     }
+    if let Some(input) = &recorded.analog {
+        say(&format!("The analog input read {}.", show::volts(input)));
+    }
     // Without a pair there is no voltage to judge by.
     let unpowered = (recorded.total.pairs > 0 && recorded.peak_millivolts < UNPOWERED_MILLIVOLTS)
         .then(|| {
@@ -687,7 +705,7 @@ fn record<B: Bus>(
     }
     match unpowered {
         None => {}
-        Some(why) if recorded.dio != 0 => tracing::warn!("{why}"),
+        Some(why) if recorded.dio != 0 || recorded.analog.is_some() => tracing::warn!("{why}"),
         Some(why) => bail!("{why}"),
     }
     match options.limit {

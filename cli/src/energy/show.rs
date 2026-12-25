@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
-use escapement_verge_probe::stream::EndReason;
+use escapement_verge_probe::stream::{AnalogInput, EndReason};
 use escapement_verge_probe::tickwave::{Cycle, Energy, Error, Pin, Summary, UNPOWERED_VOLTS};
 use escapement_verge_probe::{Cancel, dio};
 
@@ -76,6 +76,7 @@ pub fn show(args: &ShowArgs, cancel: &Cancel) -> Result<()> {
     );
     for line in figures(&summary, energy)
         .into_iter()
+        .chain(summary.analog.as_ref().map(input))
         .chain(pins(&summary.pins))
     {
         outputln!("{line}");
@@ -212,6 +213,18 @@ fn wake_ups(cycle: &Cycle) -> Vec<String> {
         ));
     }
     lines
+}
+
+fn input(input: &AnalogInput) -> String {
+    format!("  AIN        {}", volts(input))
+}
+
+/// What the analog input read, as "0.00 to 1.24 V, 0.41 V on average".
+pub fn volts(input: &AnalogInput) -> String {
+    format!(
+        "{:.2} to {:.2} V, {:.2} V on average",
+        input.lowest, input.highest, input.mean
+    )
 }
 
 /// A line for each pin that changed or may have, and one for all that stayed high or low.

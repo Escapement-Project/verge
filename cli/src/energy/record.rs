@@ -9,10 +9,10 @@ use crate::question::say;
 use anyhow::{Context, Result, bail};
 use escapement_verge_probe::record::{Format, Writer};
 use escapement_verge_probe::stream::{
-    Began, EndReason, EnergyStream, Message, Reader, ReaderError, Total,
+    AnalogInput, Began, EndReason, EnergyStream, Message, Reader, ReaderError, Total,
 };
 use escapement_verge_probe::verge_aux::AuxLink;
-use escapement_verge_probe::{Bus, Cancel};
+use escapement_verge_probe::{Bus, Cancel, CommandError};
 
 /// What a recording to `out` writes: what its extension names, else what `flag` asks for, else a
 /// tickwave recording. `flag` is the format option given, by its name. A flag the extension
@@ -71,6 +71,8 @@ pub struct Options {
     pub dio: u8,
     /// The current ranges for a capture this starts; automatic unless given.
     pub range: Option<super::Ranges>,
+    /// Record the Pro's analog input beside each sample.
+    pub analog: bool,
 }
 
 pub struct Recorded {
@@ -91,6 +93,8 @@ pub struct Recorded {
     pub under_range: u64,
     /// The highest voltage read.
     pub peak_millivolts: u32,
+    /// What the analog input read, where the capture had it on.
+    pub analog: Option<AnalogInput>,
 }
 
 /// A reader's error, in the words of the other energy commands: an old build's refusal named as
@@ -113,6 +117,15 @@ pub(crate) fn reader_error<L: AuxLink>(
             &format!("streaming {name}'s capture"),
             error,
         ),
+        ReaderError::Analog(CommandError::Unsupported(_)) => {
+            super::predates(&mut reader.control(), name, "the analog input")
+        }
+        ReaderError::Analog(error) => super::energy_error(
+            &mut reader.control(),
+            name,
+            &format!("asking {name} for its analog input"),
+            error,
+        ),
         error => anyhow::Error::new(error).context(format!("recording {name}")),
     }
 }
@@ -129,7 +142,8 @@ pub fn record<B: Bus, L: AuxLink>(
     super::refuse_settings(&mut reader.control(), name, options.rate, options.range)?;
     let asked = EnergyStream::new(options.rate.unwrap_or(super::DEFAULT_RATE))
         .ranges(options.range.unwrap_or_default().into())
-        .dio(options.dio);
+        .dio(options.dio)
+        .analog(options.analog);
     // The probe answers before the file is touched, so a refused start leaves an earlier
     // recording there as it was.
     let began = reader
@@ -146,6 +160,11 @@ pub fn record<B: Bus, L: AuxLink>(
             super::describe_total(name, total)?
         ));
     }
+    // Only its header says whether a capture that ran before has the input on.
+    let header = match began {
+        Began::Joined if options.analog => joined_header(name, reader, cancel)?,
+        _ => None,
+    };
     let created = if options.format == Format::Csv && is_stdout(&options.out) {
         stdout_file()
             .context("opening stdout")
@@ -160,7 +179,7 @@ pub fn record<B: Bus, L: AuxLink>(
             return Err(error);
         }
     };
-    let streamed = stream(bus, name, reader, &mut writer, options, cancel);
+    let streamed = stream(bus, name, reader, header, &mut writer, options, cancel);
     let written = writer.finish();
     // A reader that closes the pipe early ends a recording to stdout, as it ends any other output.
     if is_stdout(&options.out)
@@ -180,6 +199,29 @@ pub fn record<B: Bus, L: AuxLink>(
             Err(error)
         }
     }
+}
+
+/// The header of the capture joined, which `--analog` needs to say that the analog input is on.
+/// `None` if the stream ended before it.
+fn joined_header<L: AuxLink>(
+    name: &str,
+    reader: &mut Reader<L>,
+    cancel: &Cancel,
+) -> Result<Option<Message>> {
+    let first = reader
+        .messages(|| cancel.is_cancelled())
+        .next()
+        .transpose()
+        .with_context(|| format!("recording {name}"))?;
+    if let Some(Message::Header(header)) = &first
+        && header.analog_full_scale_mv.is_none()
+    {
+        leave(name, reader);
+        bail!(
+            "{name} already runs a capture, which does not read the analog input. Leave out --analog to take it as it is, or end it first with `verge energy stop`"
+        );
+    }
+    Ok(first)
 }
 
 /// Leaves the probe as a recording found it: a capture the recording started stops, and the
@@ -205,11 +247,13 @@ pub(crate) fn starting(name: &str, out: &Path, rate: u32, limit: Option<Duration
     )
 }
 
-/// Reads the stream into `writer` until it ends, asking it to end at the limit or Ctrl-C.
+/// Reads the stream into `writer` until it ends, asking it to end at the limit or Ctrl-C. `first`
+/// is its first message, where that has been read already.
 fn stream<B: Bus, L: AuxLink>(
     bus: &B,
     name: &str,
     reader: &mut Reader<L>,
+    mut first: Option<Message>,
     writer: &mut Writer,
     options: &Options,
     cancel: &Cancel,
@@ -218,7 +262,7 @@ fn stream<B: Bus, L: AuxLink>(
     let mut spinner: Option<Spinner> = None;
     let mut messages =
         reader.messages(|| cancel.is_cancelled() || deadline.is_some_and(|at| bus.now() >= at));
-    while let Some(message) = messages.next() {
+    while let Some(message) = first.take().map(Ok).or_else(|| messages.next()) {
         let message = message
             .map_err(|error| anyhow::Error::new(error).context(format!("recording {name}")))?;
         match &message {
@@ -262,6 +306,7 @@ fn stream<B: Bus, L: AuxLink>(
         high_range_only: reader.header().is_some_and(|header| header.high_range_only),
         under_range: counts.under_range,
         peak_millivolts: counts.peak_millivolts,
+        analog: counts.analog(),
     })
 }
 
@@ -311,6 +356,7 @@ mod tests {
             format: if csv { Format::Csv } else { Format::Sigrok },
             dio: 0,
             range: Default::default(),
+            analog: false,
         }
     }
 
@@ -357,6 +403,54 @@ mod tests {
                     .any(|hex| hex.starts_with("900b") || hex == "9002"),
                 "{log:?}"
             );
+        }
+    }
+
+    /// `--analog` records a running capture that has the input on, every pair of it. One that has
+    /// not is refused before the file is touched, and either way only the stream ends.
+    #[test]
+    fn a_running_capture_is_recorded_with_the_analog_input_only_if_it_has_it() {
+        for on in [true, false] {
+            let (bus, device) = unit("ours-pro-powered");
+            let dir = tempfile::tempdir().unwrap();
+            let out = dir.path().join("run.csv");
+            std::fs::write(&out, b"an earlier recording").unwrap();
+            let mut reader = Reader::new(Aux::open(bus.open_aux(&device).unwrap()).unwrap());
+            reader.control().set_analog_input(on).unwrap();
+            let id = reader
+                .control()
+                .start_energy_capture_identified(1000)
+                .unwrap()
+                .capture_id;
+            let result = record(
+                &bus,
+                "the unit",
+                &mut reader,
+                &Options {
+                    rate: None,
+                    analog: true,
+                    ..options(&out, true)
+                },
+                &Cancel::new(),
+            );
+            let status = reader.control().energy_capture_status().unwrap();
+            assert!(
+                status.running && status.capture_id == id,
+                "{on}: {status:?}"
+            );
+            let log = aux_log(&bus);
+            assert!(log.iter().any(|hex| hex.starts_with("900d")), "{log:?}");
+            let csv = std::fs::read_to_string(&out).unwrap();
+            if on {
+                let recorded = result.unwrap();
+                assert!(recorded.analog.is_some_and(|input| input.highest > 0.5));
+                assert_eq!(recorded.reason, EndReason::Asked);
+                assert_eq!(csv.lines().count() as u64, recorded.total.pairs + 1);
+            } else {
+                let error = result.err().unwrap().to_string();
+                assert!(error.contains("Leave out --analog"), "{error}");
+                assert_eq!(csv, "an earlier recording");
+            }
         }
     }
 

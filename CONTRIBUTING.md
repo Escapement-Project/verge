@@ -82,9 +82,10 @@ The scenarios are `bench`, `ours`, `stock`, `stock-old`, `stock-hid`, `daplink-r
 `isp-jumper`, `two-isp`, `ours-beside-isp`, `isp-ours`, `two-isp-ours`, `mini`, `isp-mini`, `busy`,
 `arrivals`, `pro`, `ours-pro`, `ours-pro-old-aux`, `ours-pro-edge-loss`, `ours-pro-j15`,
 `ours-pro-debugger`, `ours-pro-aux-taken`, `ours-pro-energy`, `ours-pro-energy-failed`,
-`ours-pro-and-plain`, `ours-pro-held`, `ours-pro-unfitted`, `ours-pro-unfitted-j15`, `ours-plain`,
-`ours-plain-busy`, `ours-plain-edge-loss`, `pro-old`, `fails-writes`,
-`unnamed-board`, `swd-jumper`, `pro-swd-jumper`, `stock-swd-jumper` and `denied`. Some of them:
+`ours-pro-no-analog`, `ours-pro-and-plain`, `ours-pro-held`, `ours-pro-unfitted`,
+`ours-pro-unfitted-j15`, `ours-plain`, `ours-plain-busy`, `ours-plain-edge-loss`, `pro-old`,
+`fails-writes`, `unnamed-board`, `swd-jumper`, `pro-swd-jumper`, `stock-swd-jumper` and `denied`.
+Some of them:
 
 - `arrivals`: five probes are plugged in over the first eight seconds.
 - `pro`: the one probe is an MCU-Link Pro.
@@ -92,6 +93,7 @@ The scenarios are `bench`, `ours`, `stock`, `stock-old`, `stock-hid`, `daplink-r
 - `ours-pro-energy`: a Pro running Verge has its target supply on and has captured for 10 s. Its
   target sleeps at 20 µA and wakes at 5 mA for 10 ms in every 100 ms.
 - `ours-pro-energy-failed`: that capture has stopped with an acquisition fault.
+- `ours-pro-no-analog`: the Pro's Verge build predates the analog input.
 - `ours-pro-debugger`: another program holds a Pro's CMSIS-DAP interface, as a debugger would.
 - `ours-pro-aux-taken`: another program holds its Verge Aux.
 - `fails-writes`: the bootloader refuses every write.
