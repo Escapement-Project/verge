@@ -1297,6 +1297,12 @@ impl VergeApp {
                             text(Role::Title, format!("Verge {} (verge-gui)", env!("CARGO_PKG_VERSION")))
                                 .color(face.ink),
                         );
+                        ui.add_space(space::S);
+                        ui.label(text(Role::Body, "Verge is open-source firmware for NXP's MCU-Link and MCU-Link Pro. This program installs it, and measures your board through it."));
+                        ui.hyperlink_to(
+                            text(Role::Body, "What Verge does").underline(),
+                            "https://escapement-project.github.io/verge/",
+                        );
                         ui.add_space(space::M);
                         ui.label(text(Role::Body, "The licence of every crate inside is in THIRD-PARTY-LICENSES.html, in the archive Verge came in."));
                         ui.add_space(space::M);

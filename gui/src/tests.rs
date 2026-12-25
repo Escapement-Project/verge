@@ -182,6 +182,7 @@ fn about_gives_the_version_and_the_licences() {
     until(&mut h, "Update to v0.3.0");
     press(&mut h, "About");
     h.get_by_label(&format!("Verge {} (verge-gui)", env!("CARGO_PKG_VERSION")));
+    h.get_by_label_contains("Verge is open-source firmware for NXP's MCU-Link");
     h.get_by_label_contains("THIRD-PARTY-LICENSES.html");
     h.get_by_label_contains("SIL Open Font License 1.1");
     h.get_by_label("Verge's icon");
