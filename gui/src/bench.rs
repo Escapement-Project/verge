@@ -8,7 +8,6 @@ use crate::app::{
 };
 use crate::bench_worker::{Command, DioChange, Refusal, Status, group_name};
 use crate::style::{self, Role, space, text};
-use crate::wakeups::{self, WakeUps};
 use crate::worker::{Backend, Request};
 use egui::{CornerRadius, Frame, Margin, ScrollArea, Stroke, Ui, vec2};
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
@@ -21,7 +20,8 @@ use escapement_tickwave_egui::{
     Extras, Graph, Notes, Palette, Shown, Strip, ViewState, Viewer, Window, Y,
 };
 use escapement_verge_probe::detect::{Jumpered, State};
-use escapement_verge_probe::tickwave::{self as recordings, Snapshots};
+use escapement_verge_probe::tickwave::wakeups::WakeUps;
+use escapement_verge_probe::tickwave::{self as recordings, Cycle, Snapshots};
 use escapement_verge_probe::{
     BoardKind, CalibrationRange, EnergyCalibration, EnergyRanges, EnergyTotal, Unit, pro,
 };
@@ -230,18 +230,94 @@ impl Figures {
     }
 }
 
-/// The wake-ups of the intervals the panel measures, found on a thread of their own. Dropping it
-/// stops the thread at its next look.
-struct Waking {
-    intervals: Vec<Range<i64>>,
-    cancel: Arc<AtomicBool>,
-    results: Receiver<Vec<Option<WakeUps>>>,
-    found: Option<Vec<Option<WakeUps>>>,
+/// The open recording's own figures, whatever part of it the graph shows. While it is written they
+/// grow with it.
+#[derive(Clone, Default)]
+struct Whole {
+    /// The ticks they cover.
+    ticks: Range<i64>,
+    /// The seconds the samples cover, and their integrals over them.
+    measured: f64,
+    volt_seconds: f64,
+    coulombs: f64,
+    joules: f64,
+    peak: Option<f64>,
+    read_on: Option<ReadOn>,
+    /// Looked for once the recording has ended. The inner one is empty for a board that never
+    /// slept, or never woke.
+    wake_ups: Option<Option<Arc<WakeUps>>>,
 }
-impl Drop for Waking {
+impl Whole {
+    /// Adds what `r` holds past these figures, at most `most` ticks of it. What an interval's
+    /// samples weigh is their time inside it, so parts add up to the whole.
+    fn add(&mut self, r: &Recording, c: Traces, most: i64, stop: &AtomicBool) -> Option<()> {
+        let extent = r.extent()?;
+        if self.ticks.is_empty() {
+            self.ticks = extent.start..extent.start;
+        }
+        let from = self.ticks.end;
+        let to = extent.end.min(from.saturating_add(most));
+        if to <= from {
+            return None;
+        }
+        let part = r.statistics(from..to, stop).ok()?;
+        let of = |c: Option<usize>| part.channels.get(c?)?.as_ref();
+        let timebase = r.timebase();
+        let i = of(Some(c.i))?;
+        self.measured += i.measured.as_f64() * timebase.den() as f64 / timebase.num() as f64;
+        self.coulombs += i.integral(timebase);
+        self.volt_seconds += of(c.v).map_or(0.0, |v| v.integral(timebase));
+        self.joules += of(c.p).map_or(0.0, |p| p.integral(timebase));
+        self.peak = self.peak.into_iter().chain(i.max).reduce(f64::max);
+        self.ticks.end = to;
+        Some(())
+    }
+    fn mean(&self) -> Option<f64> {
+        (self.measured > 0.0).then(|| self.coulombs / self.measured)
+    }
+}
+
+/// The channels the whole recording's figures come from.
+#[derive(Clone, Copy)]
+struct Traces {
+    i: usize,
+    v: Option<usize>,
+    p: Option<usize>,
+    low: Option<usize>,
+}
+
+/// The thread that reads a recording's own figures. Dropping it stops the thread at its next look.
+struct WholeRead {
+    cancel: Arc<AtomicBool>,
+    results: Receiver<Whole>,
+    /// Of a recording still being written: there will be more.
+    live: bool,
+    started: Instant,
+    done: bool,
+}
+impl Drop for WholeRead {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
+}
+/// How often a recording being written has its figures brought up to date.
+const WHOLE_EVERY: Duration = Duration::from_millis(500);
+/// How much of it is read at a time, in seconds.
+const LIVE_PART: f64 = 5.0;
+
+/// What the panel says of how a board sleeps and wakes, over a whole recording or part of it.
+#[derive(Clone, Copy)]
+struct Rhythm {
+    /// The current a battery's life follows from.
+    mean: Option<f64>,
+    /// None until the wake-ups are found.
+    cycle: Option<Option<Cycle>>,
+}
+
+/// A recording's figures, kept to compare others with.
+struct Kept {
+    figures: Figures,
+    rhythm: Rhythm,
 }
 
 /// The recording under way, while it is the one open.
@@ -328,12 +404,13 @@ pub struct Bench {
     edges: Vec<(Range<i64>, Vec<u64>)>,
     /// The range that read an interval of the open recording, for the last one asked.
     read_on: Option<(Range<i64>, Option<ReadOn>)>,
-    waking: Option<Waking>,
+    whole: Option<Whole>,
+    whole_read: Option<WholeRead>,
     /// The losses of DIO changes in the open recording, and what the line under the graph says
     /// of them.
     dio_lost: Option<(u64, String)>,
     /// Figures kept to compare with, whichever recording is open since.
-    compared: Option<Figures>,
+    compared: Option<Kept>,
     /// The battery whose life the panel works out, in mAh.
     battery: f64,
 }
@@ -385,7 +462,8 @@ impl Bench {
             span_seconds: 10.0,
             edges: Vec::new(),
             read_on: None,
-            waking: None,
+            whole: None,
+            whole_read: None,
             dio_lost: None,
             compared: None,
             battery: 220.0,
@@ -582,7 +660,8 @@ impl Bench {
         self.channels = None;
         self.edges.clear();
         self.read_on = None;
-        self.waking = None;
+        self.whole = None;
+        self.whole_read = None;
         self.dio_lost = None;
         self.state = following(0);
     }
@@ -784,7 +863,11 @@ impl Bench {
                 self.notice = Some(message);
             }
             // A reading the rename cut short starts again on the copy.
-            Ok(FileResult::Compacted) => self.waking = None,
+            Ok(FileResult::Compacted) => {
+                if self.whole.as_ref().is_none_or(|w| w.wake_ups.is_none()) {
+                    self.whole_read = None;
+                }
+            }
             Ok(FileResult::Recovery(paths)) => self.recovered = paths,
             Ok(FileResult::Discarded(path)) => {
                 self.recovered.retain(|p| p != &path);
@@ -873,6 +956,7 @@ impl Bench {
             )
             .show(ui, |ui| {
                 self.poll(ui);
+                self.read_whole(ui.ctx());
                 self.graph(ui);
             });
     }
@@ -1613,7 +1697,6 @@ impl Bench {
             return;
         };
         let edges = self.lane_edges(&answer);
-        let wake_ups = self.wake_ups(ui.ctx(), &answer);
         let Some(channels) = self.channels.as_ref() else {
             return;
         };
@@ -1729,27 +1812,48 @@ impl Bench {
                     });
                 }
                 ui.end_row();
-                if self.live.is_none() {
-                    for (name, value) in WAKE_UPS {
-                        label(ui, name).on_hover_text(
-                            "Found in the current. A wake-up starts where it passes the average, \
-                             and ends halfway back to what the board draws in between.",
+                ui.label("");
+                label(ui, "Recording").on_hover_text("All of it, whatever the graph shows.");
+                let beside = if let Some(kept) = &self.compared {
+                    label(ui, "Compared").on_hover_text(&kept.figures.about);
+                    Some(Some(kept.rhythm))
+                } else {
+                    columns.get(1).map(|part| {
+                        label(ui, "Selection").on_hover_text(
+                            "Needs two whole wake-ups: one, or none, says little of how the \
+                             board goes on.",
                         );
-                        for k in 0..columns.len() {
-                            let words = match wake_ups.get(k) {
-                                None => "…".to_owned(),
-                                Some(found) => value(found.as_ref(), channels),
-                            };
-                            ui.label(text(Role::Figures, words).color(face.ink));
-                        }
-                        ui.end_row();
+                        part.and_then(|part| self.rhythm_of(part))
+                    })
+                };
+                ui.end_row();
+                let rhythms: Vec<Option<Rhythm>> =
+                    std::iter::once(self.rhythm()).chain(beside).collect();
+                for (name, value) in RHYTHM {
+                    label(ui, name).on_hover_text(
+                        "Found in the current once the recording has ended. A wake-up starts \
+                         where it passes the recording's average, and ends halfway back to what \
+                         the board draws in between.",
+                    );
+                    for rhythm in &rhythms {
+                        let words = match rhythm.and_then(|r| r.cycle) {
+                            None => "…".to_owned(),
+                            Some(None) => "–".to_owned(),
+                            Some(Some(cycle)) => value(&cycle),
+                        };
+                        ui.label(text(Role::Figures, words).color(face.ink));
                     }
+                    ui.end_row();
                 }
                 label(ui, "Battery life");
-                for column in &columns {
-                    let words = column
-                        .and_then(|s| Reading::new(s, channels).current?.mean())
-                        .map_or_else(|| "…".to_owned(), |mean| battery_life(self.battery, mean));
+                for rhythm in &rhythms {
+                    let words = match rhythm {
+                        None => "…".to_owned(),
+                        Some(rhythm) => rhythm.mean.map_or_else(
+                            || "–".to_owned(),
+                            |mean| battery_life(self.battery, mean),
+                        ),
+                    };
                     ui.label(text(Role::Figures, words).color(face.ink));
                 }
                 ui.end_row();
@@ -1768,63 +1872,108 @@ impl Bench {
         }
     }
 
-    /// The wake-ups in each interval the answer measured, the window's first; none while they are
-    /// looked for. Not in a recording still being written, whose window moves every frame.
-    fn wake_ups(&mut self, ctx: &egui::Context, answer: &Answer) -> Vec<Option<WakeUps>> {
+    /// Takes in the open recording's own figures, and starts reading what is still to be read.
+    fn read_whole(&mut self, ctx: &egui::Context) {
         let (Some(viewer), Some(channels)) = (&self.viewer, &self.channels) else {
-            return Vec::new();
+            return;
         };
-        let Some(i) = channels.i.filter(|_| self.live.is_none()) else {
-            self.waking = None;
-            return Vec::new();
+        let Some(i) = channels.i else { return };
+        if let Some(read) = &mut self.whole_read {
+            loop {
+                match read.results.try_recv() {
+                    Ok(whole) => self.whole = Some(whole),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        read.done = true;
+                        break;
+                    }
+                }
+            }
+        }
+        let live = self.live.is_some();
+        let due = self.whole_read.as_ref().is_none_or(|read| {
+            if live {
+                read.done && read.started.elapsed() >= WHOLE_EVERY
+            } else {
+                read.live
+            }
+        });
+        if !due {
+            return;
+        }
+        let traces = Traces {
+            i,
+            v: channels.v,
+            p: channels.p,
+            low: channels.low,
         };
-        let intervals: Vec<Range<i64>> = answer
-            .statistics
-            .iter()
-            .map(|statistics| statistics.interval.clone())
-            .collect();
-        if self
-            .waking
-            .as_ref()
-            .is_none_or(|w| w.intervals != intervals)
-        {
-            let means: Vec<Option<f64>> = answer
-                .statistics
-                .iter()
-                .map(|statistics| Reading::new(statistics, channels).current?.mean())
-                .collect();
-            let cancel = Arc::new(AtomicBool::new(false));
-            let (send, results) = mpsc::channel();
-            let (viewer, ctx) = (Arc::clone(viewer), ctx.clone());
-            let (asked, stop) = (intervals.clone(), Arc::clone(&cancel));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (send, results) = mpsc::channel();
+        let (viewer, ctx, stop) = (Arc::clone(viewer), ctx.clone(), Arc::clone(&cancel));
+        if live {
+            let mut whole = self.whole.clone().unwrap_or_default();
+            let most = channels.ticks(LIVE_PART);
             std::thread::spawn(move || {
-                let found = asked
-                    .iter()
-                    .zip(means)
-                    .map(|(interval, mean)| {
-                        wakeups::over(&viewer, i, interval, mean?, &stop)
-                            .ok()
-                            .flatten()
-                    })
-                    .collect();
-                if send.send(found).is_ok() {
+                // A part at a time: the view waits for its reader before it takes in more.
+                while !stop.load(Ordering::Relaxed)
+                    && viewer
+                        .recording(|r| whole.add(r, traces, most, &stop))
+                        .is_some()
+                {}
+                let _ = send.send(whole);
+            });
+        } else {
+            std::thread::spawn(move || {
+                let mut whole = Whole::default();
+                viewer.recording(|r| {
+                    whole.add(r, traces, i64::MAX, &stop);
+                    whole.read_on = traces
+                        .low
+                        .and_then(|low| ReadOn::over(r, low, &whole.ticks));
+                });
+                let _ = send.send(whole.clone());
+                ctx.request_repaint();
+                if let Ok(found) = WakeUps::find(|f| viewer.recording(f), traces.i, &stop) {
+                    whole.wake_ups = Some(found.map(Arc::new));
+                    let _ = send.send(whole);
                     ctx.request_repaint();
                 }
             });
-            self.waking = Some(Waking {
-                intervals,
-                cancel,
-                results,
-                found: None,
-            });
         }
-        let Some(waking) = &mut self.waking else {
-            return Vec::new();
-        };
-        if let Ok(found) = waking.results.try_recv() {
-            waking.found = Some(found);
-        }
-        waking.found.clone().unwrap_or_default()
+        self.whole_read = Some(WholeRead {
+            cancel,
+            results,
+            live,
+            started: Instant::now(),
+            done: false,
+        });
+    }
+
+    /// The recording's own rhythm.
+    fn rhythm(&self) -> Option<Rhythm> {
+        let (whole, channels) = (self.whole.as_ref()?, self.channels.as_ref()?);
+        Some(Rhythm {
+            mean: whole.mean(),
+            cycle: whole
+                .wake_ups
+                .as_ref()
+                .map(|found| Cycle::over(found.as_ref()?, &whole.ticks, channels.timebase)),
+        })
+    }
+
+    /// The rhythm of a part of the recording: nothing unless the board woke twice in it, since
+    /// one wake-up or none says little of how it goes on.
+    fn rhythm_of(&self, part: &Statistics) -> Option<Rhythm> {
+        let (whole, channels) = (self.whole.as_ref()?, self.channels.as_ref()?);
+        let found = whole.wake_ups.as_ref()?;
+        let cycle = found
+            .as_ref()
+            .and_then(|found| Cycle::over(found, &part.interval, channels.timebase))
+            .filter(|cycle| cycle.wake_ups >= 2);
+        Some(Rhythm {
+            mean: cycle.and_then(|_| Reading::new(part, channels).current?.mean()),
+            cycle: Some(cycle),
+        })
     }
 
     /// Each lane's edges over the window and the selection, in a recording of DIO edges alone:
@@ -1951,20 +2100,24 @@ impl Bench {
                 self.asking = Some(Question::Discard(path));
             }
             let comparing = self.compared.is_some();
-            ui.add_enabled_ui(comparing || (open && pairs), |ui| {
+            let whole =
+                self.live.is_none() && self.whole.as_ref().is_some_and(|w| w.mean().is_some());
+            ui.add_enabled_ui(comparing || whole, |ui| {
                 if choice(ui, "Compare", comparing)
                     .on_hover_text(if comparing {
-                        "Lets go of the figures kept over the graph."
+                        "Lets go of the recording kept to compare with."
                     } else {
-                        "Keeps these figures over the graph, to compare another recording or \
-                         another part of this one with."
+                        "Keeps this recording's figures, to compare the next one you open or \
+                         make with."
                     })
+                    .on_disabled_hover_text(
+                        "Compares whole recordings, so it needs one that has ended.",
+                    )
                     .clicked()
                 {
-                    self.compared = if comparing {
-                        None
-                    } else {
-                        self.figures().filter(|figures| figures.mean.is_some())
+                    self.compared = match (comparing, self.whole_figures(), self.rhythm()) {
+                        (false, Some(figures), Some(rhythm)) => Some(Kept { figures, rhythm }),
+                        _ => None,
                     };
                 }
             });
@@ -2082,19 +2235,63 @@ impl Bench {
         ui.add_space(space::S);
     }
 
-    /// The main figures over the graph: the selection's, or the visible window's without one, and
-    /// under them the ones kept to compare with.
+    /// The main figures over the graph: the selection's, or the visible window's without one. While
+    /// comparing, the recording's own and the ones it is compared with, which are of whole
+    /// recordings too.
     fn headline(&mut self, ui: &mut Ui) {
-        let now = self.figures();
-        if let Some(figures) = &now {
+        let comparing = self.compared.is_some();
+        if let Some(figures) = self.figures()
+            && (!comparing || self.state.selection.is_some())
+        {
             figures.line(ui, figures.whose, &figures.how, HOW);
         }
-        if let Some(kept) = &self.compared {
-            let change = now
-                .and_then(|now| Some(now.mean? / kept.mean?))
-                .map_or_else(String::new, change);
-            kept.line(ui, "Compared", &change, &kept.about);
+        let Some(kept) = &self.compared else { return };
+        let now = self.whole_figures();
+        if let Some(now) = &now {
+            now.line(ui, now.whose, &now.how, HOW);
         }
+        let change = now
+            .and_then(|now| Some(now.mean? / kept.figures.mean?))
+            .map_or_else(String::new, change);
+        kept.figures
+            .line(ui, "Compared", &change, &kept.figures.about);
+    }
+
+    /// The whole recording's main figures.
+    fn whole_figures(&self) -> Option<Figures> {
+        let (whole, channels) = (self.whole.as_ref()?, self.channels.as_ref()?);
+        let mean = whole.mean();
+        let amps = |a: Option<f64>| a.map_or_else(|| "…".to_owned(), |a| si(a, "A"));
+        let how = how(whole.read_on, channels);
+        let mut about = self.name();
+        if whole.measured > 0.0 {
+            about += &format!(". {}", si(whole.volt_seconds / whole.measured, "V"));
+        }
+        if !how.is_empty() {
+            about += &format!(". {how}");
+        }
+        Some(Figures {
+            whose: "Recording",
+            values: [
+                si(channels.seconds(whole.ticks.end - whole.ticks.start), "s"),
+                amps(mean),
+                amps(whole.peak),
+                si(whole.joules, "J"),
+            ],
+            mean,
+            how,
+            about,
+        })
+    }
+
+    /// The open recording's file name.
+    fn name(&self) -> String {
+        self.path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
     }
 
     /// What the line over the graph says of the selection, or of the visible window without one.
@@ -2127,21 +2324,10 @@ impl Bench {
                 .expect("a reading's name");
             reading.as_ref().map_or_else(|| "…".to_owned(), value)
         });
-        let setting = channels.setting.map(|ma| format!("{ma} mA setting"));
-        let how: Vec<String> = read_on
-            .map(|read| read.word().to_owned())
-            .into_iter()
-            .chain(setting)
-            .collect();
-        let how = how.join(", ");
-        let name = self
-            .path
-            .as_ref()
-            .and_then(|path| path.file_name())
-            .unwrap_or_default()
-            .to_string_lossy();
+        let how = how(read_on, channels);
         let mut about = format!(
-            "{name}, {} to {}",
+            "{}, {} to {}",
+            self.name(),
             marker_time(channels.seconds(interval.start)),
             marker_time(channels.seconds(interval.end))
         );
@@ -2704,23 +2890,17 @@ const READINGS: [(&str, Value); 9] = [
     }),
 ];
 
-/// A wake-up row's figure, from one interval's.
-type WakeUpValue = fn(Option<&WakeUps>, &Channels) -> String;
-
-const WAKE_UPS: [(&str, WakeUpValue); 4] = [
-    ("Wake-ups", |w, _| {
-        w.map_or("none".into(), |w| w.count.to_string())
+/// How the board sleeps and wakes: a name, and the figure.
+const RHYTHM: [(&str, fn(&Cycle) -> String); 7] = [
+    ("Asleep", |c| si(c.asleep_amps, "A")),
+    ("Awake", |c| si(c.awake_amps(), "A")),
+    ("Wake-ups", |c| c.wake_ups.to_string()),
+    ("Every", |c| {
+        c.every.map_or("–".into(), |every| si(every, "s"))
     }),
-    ("Every", |w, c| {
-        w.and_then(|w| w.every)
-            .map_or("–".into(), |every| si(every / c.rate, "s"))
-    }),
-    ("Awake for", |w, c| {
-        w.map_or("–".into(), |w| si(w.awake / c.rate, "s"))
-    }),
-    ("Charge each", |w, c| {
-        w.map_or("–".into(), |w| si(w.charge / c.rate, "C"))
-    }),
+    ("Awake for", |c| si(c.awake, "s")),
+    ("Charge each", |c| si(c.coulombs, "C")),
+    ("Longest", |c| si(c.longest, "s")),
 ];
 
 /// The mean now over the one compared with, in words.
@@ -2738,6 +2918,17 @@ fn change(ratio: f64) -> String {
     } else {
         format!("Mean now {:.1} % lower", -percent)
     }
+}
+
+/// The range that read some samples and the jumpers' setting.
+fn how(read_on: Option<ReadOn>, channels: &Channels) -> String {
+    let setting = channels.setting.map(|ma| format!("{ma} mA setting"));
+    read_on
+        .map(|read| read.word().to_owned())
+        .into_iter()
+        .chain(setting)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// How long a battery of `mah` lasts at `amps`, in the unit that suits it.
@@ -3062,41 +3253,88 @@ mod tests {
         }
     }
 
-    /// A 30 ms pulse a second over a floor: the window has ten whole ones, and a selection of the
-    /// floor has none.
-    #[test]
-    fn the_panel_counts_wake_ups_and_works_out_the_battery() {
-        let dir = tempfile::tempdir().unwrap();
-        // 16.017 mA and 101.8 µA, less the 5 µA of the probe's own divider.
-        let node = |i: u32| if i % 1000 < 30 { 3000 } else { 20 };
-        let mut h = opened(dir.path(), &messages(1000, 20_000, node, false, &[]));
-        let measured = |b: &Bench| b.waking.as_ref().is_some_and(|w| w.found.is_some());
-        until(&mut h, "the wake-ups", measured);
+    /// Lets the panel find the open recording's wake-ups.
+    fn measured(h: &mut Harness<'_, Bench>) {
+        until(h, "the wake-ups", |b| {
+            b.whole.as_ref().is_some_and(|w| w.wake_ups.is_some())
+        });
         h.step();
-        // The window is the last ten seconds, which start with a pulse: it can't tell that one's
-        // start from its middle.
-        for words in ["9", "1.000 s", "30.00 ms", "480.5 µC"] {
-            assert!(h.query_by_label(words).is_some(), "{words}");
+    }
+    /// What the panel says in the row `name`, a column each.
+    fn row(h: &Harness<'_, Bench>, name: &str) -> Vec<String> {
+        let line = h.get_by_label(name).rect();
+        let mut cells: Vec<(f32, String)> = h
+            .query_all_by(|node| node.role() == egui::accesskit::Role::Label)
+            .filter_map(|node| {
+                let at = node.rect();
+                let beside = at.left() > line.right()
+                    && at.right() < SIDE
+                    && (at.center().y - line.center().y).abs() < 3.0;
+                let node = node.accesskit_node();
+                beside.then(|| Some((at.left(), node.value().or(node.label())?)))?
+            })
+            .collect();
+        cells.sort_by(|a, b| a.0.total_cmp(&b.0));
+        cells.into_iter().map(|(_, words)| words).collect()
+    }
+    /// 30 ms at 16.017 mA every second, and at 101.8 µA in between.
+    fn node(i: u32) -> u16 {
+        if i % 1000 < 30 { 3000 } else { 20 }
+    }
+
+    /// How the board sleeps and wakes, and how long a battery lasts, come from the whole
+    /// recording, whatever the graph shows. A part has its own only if the board woke twice in it.
+    #[test]
+    fn a_boards_rhythm_is_the_whole_recordings() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(dir.path(), &messages(1000, 20_000, node, false, &[]));
+        measured(&mut h);
+        // The recording starts in a wake-up, which can't be told from its middle.
+        let whole = [
+            ("Asleep", "101.8 µA"),
+            ("Awake", "16.02 mA"),
+            ("Wake-ups", "19"),
+            ("Every", "1.000 s"),
+            ("Awake for", "30.00 ms"),
+            ("Charge each", "480.5 µC"),
+            ("Longest", "30.00 ms"),
+            ("Battery life", "15.8 days"),
+        ];
+        for (name, words) in whole {
+            assert_eq!(row(&h, name), [words], "{name}");
         }
-        // 579.3 µA on average.
-        assert!(h.query_by_label("15.8 days").is_some());
         h.state_mut().battery = 1000.0;
         h.step();
-        assert!(h.query_by_label("71.9 days").is_some());
+        assert_eq!(row(&h, "Battery life"), ["71.9 days"]);
+        h.state_mut().battery = 220.0;
 
-        let selection = seconds(&h, 12.1)..seconds(&h, 12.9);
-        h.state_mut().select(selection);
-        until(&mut h, "the selection's answer", |b| {
-            b.selection_statistics().is_some()
-        });
-        until(&mut h, "both intervals' wake-ups", |b| {
-            b.waking
-                .as_ref()
-                .is_some_and(|w| w.found.as_ref().is_some_and(|f| f.len() == 2))
+        let select = |h: &mut Harness<'_, Bench>, from: f64, to: f64| {
+            let part = seconds(h, from)..seconds(h, to);
+            h.state_mut().select(part);
+            until(h, "the selection's answer", |b| {
+                b.selection_statistics().is_some()
+            });
+            h.step();
+        };
+        // Asleep all the while, then with one wake-up, then with three.
+        for (from, to) in [(12.1, 12.9), (12.5, 13.5)] {
+            select(&mut h, from, to);
+            for (name, words) in whole {
+                assert_eq!(row(&h, name), [words, "–"], "{name} from {from} s");
+            }
+        }
+        select(&mut h, 12.5, 15.5);
+        assert_eq!(row(&h, "Wake-ups"), ["19", "3"]);
+        assert_eq!(row(&h, "Awake for"), ["30.00 ms", "30.00 ms"]);
+        assert_eq!(row(&h, "Battery life"), ["15.8 days", "15.8 days"]);
+
+        h.state_mut().state.selection = None;
+        h.state_mut().state.window = Window::At(seconds(&h, 12.1)..seconds(&h, 12.9));
+        until(&mut h, "the smaller window's answer", |b| {
+            b.answer_now().is_some_and(|a| a.statistics.len() == 1)
         });
         h.step();
-        assert!(h.query_by_label("9").is_some() && h.query_all_by_label("none").count() >= 1);
-        assert!(h.query_by_label("409 days").is_some());
+        assert_eq!(row(&h, "Battery life"), ["15.8 days"]);
     }
 
     #[test]
@@ -3112,36 +3350,81 @@ mod tests {
         }
     }
 
-    /// Figures kept from one recording stand over the graph of the next, with what changed.
+    /// A recording under way is read as it grows, in parts that end anywhere in a sample.
     #[test]
-    fn compare_keeps_a_recordings_figures_over_the_next_ones() {
+    fn a_recordings_parts_add_up_to_the_whole() {
         let dir = tempfile::tempdir().unwrap();
-        // 5 mA less the divider's 5 µA, then a fifth less.
-        let code = |ma: f64| ((ma + 0.005) / 350.0 * 65535.0).round() as u16;
-        let mut h = opened(
-            dir.path(),
-            &messages(1000, 20_000, |_| code(5.0), false, &[]),
-        );
+        let mut h = opened(dir.path(), &messages(1000, 20_000, node, false, &[]));
+        measured(&mut h);
+        let b = h.state();
+        let channels = b.channels.as_ref().unwrap();
+        let traces = Traces {
+            i: channels.i.unwrap(),
+            v: channels.v,
+            p: channels.p,
+            low: None,
+        };
+        let sample = channels.ticks(1e-3);
+        let read = |most: i64| {
+            let mut whole = Whole::default();
+            b.viewer.as_ref().unwrap().recording(|r| {
+                while whole
+                    .add(r, traces, most, &AtomicBool::new(false))
+                    .is_some()
+                {}
+            });
+            whole
+        };
+        let (at_once, parts) = (read(i64::MAX), read(sample * 777 + sample / 3 + 1));
+        assert_eq!(at_once.ticks, parts.ticks);
+        assert_eq!(at_once.peak, parts.peak);
+        let figures = |w: &Whole| [w.measured, w.coulombs, w.joules, w.volt_seconds];
+        for (want, got) in figures(&at_once).into_iter().zip(figures(&parts)) {
+            assert!(
+                want > 0.0 && (got / want - 1.0).abs() < 1e-9,
+                "{got} for {want}"
+            );
+        }
+        assert!((at_once.mean().unwrap() / 579.3e-6 - 1.0).abs() < 1e-3);
+    }
+
+    /// Figures kept from one recording stand over the graph of the next, with what changed. Both
+    /// are of whole recordings, whatever is selected.
+    #[test]
+    fn compare_sets_whole_recordings_against_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(dir.path(), &messages(1000, 20_000, node, false, &[]));
+        // Awake for two thirds as long.
+        let shorter = |i: u32| if i % 1000 < 20 { 3000 } else { 20 };
         let after = dir.path().join("captures").join("after.tickwave");
-        write(&after, &messages(1000, 5_000, |_| code(4.0), false, &[]));
-        h.step();
+        write(&after, &messages(1000, 5_000, shorter, false, &[]));
+        measured(&mut h);
         click(&mut h, "Compare");
         h.step();
-        assert!(h.query_by_label("Compared  10.00 s").is_some());
+        assert!(h.query_by_label("Recording  20.00 s").is_some());
+        assert!(h.query_by_label("Compared  20.00 s").is_some());
         assert!(h.query_by_label("Mean now the same").is_some());
 
         h.state_mut().open(after);
         settle(&mut h);
+        measured(&mut h);
+        assert!(h.query_by_label("Recording  5.000 s").is_some());
+        assert!(h.query_by_label("Compared  20.00 s").is_some());
+        assert!(h.query_by_label("Mean now 27.5 % lower").is_some());
+        assert_eq!(row(&h, "Awake for"), ["20.00 ms", "30.00 ms"]);
+        assert_eq!(row(&h, "Battery life"), ["21.8 days", "15.8 days"]);
+        let about = &h.state().compared.as_ref().unwrap().figures.about;
+        assert_eq!(about, "demo.tickwave. 3.300 V. Low range, 350 mA setting");
+
+        // A stretch of sleep is no answer to a whole recording.
+        let asleep = seconds(&h, 1.1)..seconds(&h, 1.9);
+        h.state_mut().select(asleep);
+        until(&mut h, "the selection's answer", |b| {
+            b.selection_statistics().is_some()
+        });
         h.step();
-        assert!(h.query_by_label("Window  5.000 s").is_some());
-        assert!(h.query_by_label("Compared  10.00 s").is_some());
-        assert_eq!(h.query_all_by_label_contains("Mean  ").count(), 2);
-        assert!(h.query_by_label("Mean now 20.0 % lower").is_some());
-        let about = &h.state().compared.as_ref().unwrap().about;
-        assert_eq!(
-            about,
-            "demo.tickwave, 10 s to 20 s. 3.300 V. Low range, 350 mA setting"
-        );
+        assert!(h.query_by_label("Selection  800.0 ms").is_some());
+        assert!(h.query_by_label("Mean now 27.5 % lower").is_some());
 
         click(&mut h, "Compare");
         h.step();
@@ -3264,7 +3547,7 @@ mod tests {
         let statistics = h.state().selection_statistics().unwrap();
         assert_eq!(statistics.channels[i].as_ref().unwrap().samples, 2000);
         h.step();
-        assert!(h.query_by_label("Selection").is_some());
+        assert_eq!(row(&h, "Samples"), ["10000", "2000"]);
         click(&mut h, "Zoom to selection");
         assert_eq!(h.state().state.window, Window::At(selection));
         click(&mut h, "Clear");

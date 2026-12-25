@@ -19,6 +19,12 @@ compatibility.
 - `verge energy record` and `watch` refuse `--rate` and `--range` while a capture runs. The capture
   keeps its own, so the recording had another rate than you asked for, and only `--range` was
   mentioned.
+- verge-gui works out battery life and wake-ups from the whole recording, whatever part of it the
+  graph shows or you select. They used to change with the zoom. A selection has its own if the board
+  wakes twice in it.
+- Compare in verge-gui sets whole recordings against each other, with the sleep, wake-ups and battery
+  life of both side by side.
+- verge-gui shows the current asleep and awake, and the longest wake-up.
 - When a flash fails, `verge` starts with how to flash the probe again. `verge list` names the
   command for a probe in ISP mode.
 
