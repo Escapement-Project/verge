@@ -296,6 +296,8 @@ struct Whole {
     joules: f64,
     peak: Option<f64>,
     read_on: Option<ReadOn>,
+    /// The current on average over whole wake-up periods, once they are found.
+    steady: Option<f64>,
     /// Looked for once the recording has ended. The inner one is empty for a board that never
     /// slept, or never woke.
     wake_ups: Option<Option<Arc<WakeUps>>>,
@@ -326,7 +328,8 @@ impl Whole {
         Some(())
     }
     fn mean(&self) -> Option<f64> {
-        (self.measured > 0.0).then_some(self.coulombs / self.measured)
+        let plain = || (self.measured > 0.0).then_some(self.coulombs / self.measured);
+        self.steady.or_else(plain)
     }
 }
 
@@ -1943,7 +1946,10 @@ impl Bench {
                 };
                 ui.end_row();
                 let rhythms: Vec<Option<Rhythm>> = std::iter::once(rhythm).chain(beside).collect();
-                label(ui, "Battery life");
+                label(ui, "Battery life").on_hover_text(
+                    "At the average current over whole wake-up periods. A part of one at the end \
+                     would count its wake-up for all of it, or miss it.",
+                );
                 for rhythm in &rhythms {
                     let words = match rhythm {
                         None => "…".to_owned(),
@@ -1959,7 +1965,7 @@ impl Bench {
                     label(ui, name).on_hover_text(
                         "Found in the current once the recording has ended. A wake-up starts \
                          where it passes the recording's average, and ends halfway back to what \
-                         the board draws in between.",
+                         the board draws in between. These are averages over all of them.",
                     );
                     for rhythm in &rhythms {
                         let words = match rhythm.and_then(|r| r.cycle) {
@@ -2050,6 +2056,11 @@ impl Bench {
                 let _ = send.send(whole.clone());
                 ctx.request_repaint();
                 if let Ok(found) = WakeUps::find(|f| viewer.recording(f), traces.i, &stop) {
+                    whole.steady = found.as_ref().and_then(|found| {
+                        let periods = found.whole_periods(&whole.ticks);
+                        let part = viewer.recording(|r| r.statistics(periods, &stop).ok())?;
+                        part.channels.get(traces.i)?.as_ref()?.mean()
+                    });
                     whole.wake_ups = Some(found.map(Arc::new));
                     let _ = send.send(whole);
                     ctx.request_repaint();
@@ -2087,7 +2098,7 @@ impl Bench {
             .and_then(|found| Cycle::over(found, &part.interval, channels.timebase))
             .filter(|cycle| cycle.wake_ups >= 2);
         Some(Rhythm {
-            mean: cycle.and_then(|_| Reading::new(part, channels).current?.mean()),
+            mean: cycle.and_then(|cycle| cycle.mean_amps()),
             cycle: Some(cycle),
         })
     }
@@ -3407,6 +3418,34 @@ mod tests {
     /// 30 ms at 16.017 mA every second, and at 101.8 µA in between.
     fn node(i: u32) -> u16 {
         if i % 1000 < 30 { 3000 } else { 20 }
+    }
+
+    /// Neither where a recording stops nor which wake-ups are selected changes how long a battery
+    /// lasts: the averages are over whole periods.
+    #[test]
+    fn a_batterys_life_does_not_hang_on_where_a_recording_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        // Right after a 21st wake-up: its plain average is 4 % over the board's.
+        let mut h = opened(dir.path(), &messages(1000, 20_100, node, false, &[]));
+        measured(&mut h);
+        assert_eq!(row(&h, "Battery life"), ["15.8 days"]);
+        assert_eq!(row(&h, "Wake-ups"), ["20"]);
+        // Three wake-ups and the two periods between them.
+        let part = seconds(&h, 11.95)..seconds(&h, 14.05);
+        h.state_mut().select(part);
+        until(&mut h, "the selection's answer", |b| {
+            b.selection_statistics().is_some()
+        });
+        h.step();
+        assert_eq!(row(&h, "Battery life"), ["15.8 days", "15.8 days"]);
+        // Compared with one that stopped on time, it draws the same.
+        click(&mut h, "Compare");
+        let even = dir.path().join("captures").join("even.tickwave");
+        write(&even, &messages(1000, 20_000, node, false, &[]));
+        h.state_mut().open(even);
+        settle(&mut h);
+        measured(&mut h);
+        assert!(h.query_by_label("Mean now the same").is_some());
     }
 
     /// How the board sleeps and wakes, and how long a battery lasts, come from the whole

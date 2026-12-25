@@ -77,6 +77,11 @@ the end of the recording cuts in two isn't counted.
 
 `asleep` is the average between the wake-ups, and `awake` the average during them.
 
+If your board wakes at least twice, the average of a recording covers a whole number of its periods,
+and leaves out the part of one at the end. Otherwise 60.7 s of a board that wakes every 2 s could
+count one wake-up too many, and the battery life would come out too short. The energy and the charge
+are those of the whole recording.
+
 ## What's in a recording
 
 `verge energy record` saves every sample. The file's ending picks the format, and verge refuses an

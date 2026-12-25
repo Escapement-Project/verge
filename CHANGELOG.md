@@ -29,6 +29,8 @@ compatibility.
 - verge-gui works out battery life and wake-ups from the whole recording, whatever part of it the
   graph shows or you select. They used to change with the zoom. A selection has its own if the board
   wakes twice in it.
+- The average of a recording covers whole wake-up periods, in `verge` and verge-gui. A recording that
+  stopped partway through one counted a wake-up too many or too few, which moved the battery life.
 - Compare in verge-gui sets whole recordings against each other, with the sleep, wake-ups and battery
   life of both side by side.
 - verge-gui shows the current asleep and awake, and the longest wake-up. "Show the longest" goes to
