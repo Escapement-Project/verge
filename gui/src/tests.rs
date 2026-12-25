@@ -1459,6 +1459,9 @@ fn pictures_of_the_fix_round(
     shoot(&mut h, "49f-bench-file-reading-dio");
     h.hover_at(egui::pos2(5.0, 5.0));
     steps(&mut h, 5);
+    // A row's own request scrolls the list, not the panel the list is in.
+    h.get_by_label("Select to next marker").scroll_to_me();
+    steps(&mut h, 20);
     h.get_by_label_contains("step 3").scroll_to_me();
     steps(&mut h, 20);
     h.get_by_label_contains("step 3").click();
