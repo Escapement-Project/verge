@@ -2192,8 +2192,9 @@ impl Bench {
                 self.ask_file(ui.ctx(), FileAction::Save(from));
             }
             let comparing = self.compared.is_some();
-            let whole =
-                self.live.is_none() && self.whole.as_ref().is_some_and(|w| w.mean().is_some());
+            // What is kept is not filled in later, so it waits for the wake-ups as well.
+            let known = |w: &Whole| w.mean().is_some() && w.wake_ups.is_some();
+            let whole = self.live.is_none() && self.whole.as_ref().is_some_and(known);
             let compare = choice_button(face, "Compare", comparing);
             if ui
                 .add_enabled(comparing || whole, compare)
@@ -3512,6 +3513,22 @@ mod tests {
             );
         }
         assert!((at_once.mean().unwrap() / 579.3e-6 - 1.0).abs() < 1e-3);
+    }
+
+    /// What Compare keeps is not filled in later, so it can't be pressed before all of it is known.
+    #[test]
+    fn compare_waits_for_the_wake_ups() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(dir.path(), &messages(1000, 20_000, node, false, &[]));
+        measured(&mut h);
+        let found = h.state_mut().whole.as_mut().unwrap().wake_ups.take();
+        h.step();
+        click(&mut h, "Compare");
+        assert!(h.state().compared.is_none());
+        h.state_mut().whole.as_mut().unwrap().wake_ups = found;
+        h.step();
+        click(&mut h, "Compare");
+        assert!(h.state().compared.is_some());
     }
 
     /// Figures kept from one recording stand over the graph of the next, with what changed. Both
