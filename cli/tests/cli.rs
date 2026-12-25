@@ -989,11 +989,11 @@ fn a_failed_update_says_how_to_flash_the_same_image_again() {
         .args(["update", "--yes"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains(
-            "The probe may be in ISP mode with a partial image. It said it was a standalone MCU-Link before",
+        .stderr(predicate::str::starts_with(
+            "ERROR the flash failed. The probe can be flashed again",
         ))
         .stderr(predicate::str::contains(
-            "`verge isp flash --release v0.3.0`",
+            "Run `verge isp flash --release v0.3.0`. Use the same image, which is built for a standalone MCU-Link",
         ));
 }
 

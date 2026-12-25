@@ -12,6 +12,8 @@ compatibility.
 - `verge energy record` and `watch` refuse `--rate` and `--range` while a capture runs. The capture
   keeps its own, so the recording had another rate than you asked for, and only `--range` was
   mentioned.
+- When a flash fails, `verge` starts with how to flash the probe again. `verge list` names the
+  command for a probe in ISP mode.
 
 ### Fixed
 

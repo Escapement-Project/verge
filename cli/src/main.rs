@@ -895,10 +895,11 @@ fn list<B: Bus>(bus: &B, verbose: bool, serial: Option<&str>) -> Result<()> {
                 notes.next().map_or("not possible as it is", String::as_str),
             )?,
             [best, rest @ ..] => {
-                row(
-                    "update",
-                    &format!("{best}. {}", best.describe(&unit.hardware())),
-                )?;
+                let how = match best {
+                    Path::FlashNow => "`verge isp flash` does it. If it was just flashed, take the jumper off and plug it in again.".to_owned(),
+                    best => best.describe(&unit.hardware()),
+                };
+                row("update", &format!("{best}. {how}"))?;
                 for other in rest {
                     row("or", &other.to_string())?;
                 }
@@ -2005,15 +2006,18 @@ fn explain(error: UpdateError, again: Option<&str>, unit: Option<&Unit>) -> anyh
         (UpdateError::Cancelled(left), _) => left.recovery(again, board),
         // The bootloader never answered, so nothing was written.
         (UpdateError::RomSilent { .. }, _) => Some(update::ROM_SILENT_ADVICE.to_owned()),
-        (UpdateError::Isp(_), Some(again)) => Some(match board {
-            Some(board) => format!(
-                "The probe may be in ISP mode with a partial image. It said it was {} before, and in ISP mode the tool cannot ask it, so flash it again with the same image, which is built for it: `{again}`.",
-                board.a()
-            ),
-            None => format!(
-                "The probe may be in ISP mode with a partial image. `{again}` flashes it again."
-            ),
-        }),
+        // What to do comes first: the bootloader's own words mean nothing to most people.
+        (UpdateError::Isp(_), Some(again)) => {
+            let same = board.map_or_else(String::new, |board| {
+                format!(
+                    " Use the same image, which is built for {}: in ISP mode the probe cannot say which board it is.",
+                    board.a()
+                )
+            });
+            return anyhow::anyhow!(
+                "the flash failed. The probe can be flashed again: its bootloader is not part of what was written. Run `{again}`.{same} What went wrong: {error}."
+            );
+        }
         (UpdateError::NoReturn(_) | UpdateError::Ambiguous { .. }, _) => {
             Some("`verge list` shows what is attached now.".to_owned())
         }
