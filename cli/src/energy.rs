@@ -1,6 +1,7 @@
 //! `verge power` and `verge energy`: an MCU-Link Pro's target supply and its energy measurement.
 
 pub(crate) mod record;
+mod show;
 mod watch;
 
 use std::time::Duration;
@@ -202,6 +203,11 @@ pub enum EnergyCommand {
         #[command(flatten)]
         range: RangeArg,
     },
+    /// Show what a recording holds: the average current, the wake-ups, what the pins did.
+    ///
+    /// Reads a tickwave recording and touches no probe. A wake-up starts where the current passes
+    /// the recording's average, and ends halfway back to what the board draws in between.
+    Show(show::ShowArgs),
 }
 
 /// A Pro over Verge Aux where it has one, so a debugger can hold CMSIS-DAP meanwhile, or over
@@ -586,6 +592,7 @@ pub fn energy<B: Bus>(
             };
             record(bus, serial, &options, cancel)
         }
+        EnergyCommand::Show(args) => show::show(args, cancel),
     }
 }
 
@@ -633,6 +640,11 @@ fn record<B: Bus>(
         "{name}: {} samples to {file}{format}, {energy}; {why}.",
         recorded.total.pairs
     ));
+    if options.format == Format::Tickwave && recorded.peak_millivolts >= UNPOWERED_MILLIVOLTS {
+        for line in show::after_recording(&options.out) {
+            say(&line);
+        }
+    }
     // Without a pair there is no voltage to judge by.
     let unpowered = (recorded.total.pairs > 0 && recorded.peak_millivolts < UNPOWERED_MILLIVOLTS)
         .then(|| {

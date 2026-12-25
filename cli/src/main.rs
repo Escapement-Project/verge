@@ -68,8 +68,9 @@ Examples:
 ///
 /// Exit status: 0 when it worked; 1 when it failed or the answer was no; 2 for a command line it
 /// could not read; 3 when the probe came back in ISP mode after a flash or a reset, so it does
-/// not run an image yet; 130 when Ctrl-C stopped an update or a question. Ctrl-C that ends a recording,
-/// a watch or a batch the usual way leaves the status that run gives.
+/// not run an image yet; 4 when a recording's average is over `energy show --max-mean`; 130 when
+/// Ctrl-C stopped an update or a question. Ctrl-C that ends a recording, a watch or a batch the
+/// usual way leaves the status that run gives.
 #[derive(Parser)]
 #[command(name = "verge", version, after_help = EXAMPLES)]
 struct Cli {

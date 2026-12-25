@@ -2061,6 +2061,74 @@ fn energy_refuses_a_rate_or_range_for_a_running_capture() {
     }
 }
 
+/// A recording says what it holds as it ends, and `show` says the same of the file later. A script
+/// tells one over its limit from one that failed.
+#[test]
+fn energy_show_says_what_a_recording_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("board.tickwave");
+    let recorded = tool("ours-pro-powered")
+        .args(["energy", "record", "--for", "1s", "--out"])
+        .arg(&out)
+        .assert()
+        .success();
+    let ended = String::from_utf8(recorded.get_output().stderr.clone()).unwrap();
+    let average = ended
+        .lines()
+        .find(|line| line.starts_with("  average "))
+        .expect("the recording's average");
+
+    let show = |args: &[&str]| {
+        Command::cargo_bin("verge")
+            .unwrap()
+            .args(["energy", "show"])
+            .arg(&out)
+            .args(args)
+            .assert()
+    };
+    show(&["--battery", "220mAh", "--max-mean", "1A"])
+        .success()
+        .stdout(predicate::str::contains(average))
+        .stdout(predicate::str::contains("on 220 mAh"));
+    show(&["--max-mean", "1nA"])
+        .code(4)
+        .stdout(predicate::str::contains(average))
+        .stderr(predicate::str::contains("is over 1.00 nA"));
+    show(&["--max-mean", "250"]).code(2);
+
+    let bytes = std::fs::read(&out).unwrap();
+    std::fs::write(&out, &bytes[..bytes.len() / 2]).unwrap();
+    show(&[]).code(1).stderr(predicate::str::contains(
+        "was cut off before its end. Open it in verge-gui",
+    ));
+    std::fs::write(&out, "time,V,I\n").unwrap();
+    show(&[])
+        .code(1)
+        .stderr(predicate::str::contains("It takes a .tickwave file"));
+}
+
+/// With the supply off every limit would pass.
+#[test]
+fn energy_show_judges_no_recording_of_an_unpowered_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("off.tickwave");
+    tool("ours-pro")
+        .args(["energy", "record", "--for", "200ms", "--out"])
+        .arg(&out)
+        .assert()
+        .failure();
+    for args in [&["--max-mean", "1A"][..], &["--battery", "220mAh"]] {
+        Command::cargo_bin("verge")
+            .unwrap()
+            .args(["energy", "show"])
+            .arg(&out)
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("nothing fed the target"));
+    }
+}
+
 #[test]
 fn energy_record_works_while_a_debugger_holds_the_probe() {
     let dir = tempfile::tempdir().unwrap();

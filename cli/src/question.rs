@@ -10,6 +10,8 @@ use dialoguer::console::Term;
 /// The exit status of a flash that went in, on a unit that does not run it yet: it came back in
 /// ISP mode, and the message says what to do.
 pub const EXIT_NOT_RUNNING: u8 = 3;
+/// The exit status of a recording whose average current is over the limit it was held to.
+pub const EXIT_OVER_LIMIT: u8 = 4;
 /// The exit status after Ctrl-C.
 pub const EXIT_STOPPED: u8 = 130;
 

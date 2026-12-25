@@ -43,6 +43,7 @@ Pro needs no serial. `list` and `release` show only the probe `--serial` names.
 | 1 | it failed, or the answer to its question was no |
 | 2 | verge could not read the command line |
 | 3 | the probe came back in ISP mode after a flash or a reset, so it does not run an image yet; the message says what to do |
+| 4 | the average current is over the limit `verge energy show --max-mean` was given |
 | 130 | Ctrl-C stopped an update or a question |
 
 Ctrl-C is also how a recording, a watch or a batch ends. Ended that way, it exits with the status

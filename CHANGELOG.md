@@ -7,6 +7,13 @@ compatibility.
 
 ## [Unreleased]
 
+### Added
+
+- `verge energy show FILE` says what a recording holds: the average current, the current asleep and
+  awake, how often the board wakes and what each pin did. `--battery 220mAh` adds how long that
+  lasts, and `--max-mean 250uA` ends with exit status 4 if the average is over it.
+- `verge energy record` ends with the same figures.
+
 ### Changed
 
 - `verge energy record` and `watch` refuse `--rate` and `--range` while a capture runs. The capture
