@@ -35,6 +35,9 @@ compatibility.
 
 ### Fixed
 
+- Files saved or exported from verge-gui always have their ending. On Linux a recording saved without
+  one couldn't be opened again. The dialogs suggest a name, with the selection's times in it.
+- Exporting over a file you chose to replace works. It said the file existed.
 - `verge energy record` fails if the voltage was 0 V from start to end, and says so if the Pro's
   supply is off. It used to report 0 J and succeed. `watch` says it on the screen.
 - `verge energy latest` and `total` fail if there is no capture to read.

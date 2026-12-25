@@ -61,6 +61,46 @@ enum FileAction {
         interval: Option<Range<i64>>,
     },
 }
+impl FileAction {
+    /// The ending a file it writes has.
+    fn ending(&self) -> Option<&'static str> {
+        match self {
+            Self::Open => None,
+            Self::Save(_) => Some("tickwave"),
+            Self::Export { csv: true, .. } => Some("csv"),
+            Self::Export { csv: false, .. } => Some("sr"),
+        }
+    }
+    /// The name its dialog starts with: the recording's, and which part of it.
+    fn suggested(&self, seconds: impl Fn(i64) -> f64) -> Option<String> {
+        let (from, part) = match self {
+            Self::Open => return None,
+            Self::Save(from) => (from, None),
+            Self::Export { from, interval, .. } => (from, interval.as_ref()),
+        };
+        let mut name = from.file_stem()?.to_string_lossy().into_owned();
+        if let Some(part) = part {
+            name += &format!("-{:.3}s-{:.3}s", seconds(part.start), seconds(part.end));
+        }
+        Some(format!("{name}.{}", self.ending()?))
+    }
+}
+
+/// `file` with `ending`, added to its name unless it is there. Not every system's dialog adds it,
+/// and Open lists no recording without it.
+fn ended(file: PathBuf, ending: &str) -> PathBuf {
+    if file
+        .extension()
+        .is_some_and(|has| has.eq_ignore_ascii_case(ending))
+    {
+        return file;
+    }
+    let mut name = file.into_os_string();
+    name.push(".");
+    name.push(ending);
+    name.into()
+}
+
 /// What the panel does with files, one thing at a time.
 enum Io {
     /// A file dialog is open.
@@ -827,6 +867,18 @@ impl Bench {
     /// Does `action` with the file the user chose for it.
     fn chosen(&mut self, action: FileAction, file: PathBuf) {
         let saved = |file: &Path| FileResult::Done(format!("Saved {}", file.display()));
+        let named = file.clone();
+        let file = action
+            .ending()
+            .map_or(file, |ending| ended(named.clone(), ending));
+        // The dialog asked before it gave a file that exists, but it didn't know of this one.
+        if file != named && file.exists() {
+            self.file_failed(format!(
+                "{} exists already. Save under another name, or pick that file to replace it.",
+                file.display()
+            ));
+            return;
+        }
         match action {
             FileAction::Open => self.open(file),
             FileAction::Save(from) => self.work(move || {
@@ -845,7 +897,13 @@ impl Bench {
                 csv,
                 interval,
             } => self.work(move || {
-                export(&from, &file, csv, interval)?;
+                if file.exists() {
+                    let new = ended(file.clone(), "new");
+                    export(&from, &new, csv, interval)?;
+                    std::fs::rename(&new, &file)?;
+                } else {
+                    export(&from, &file, csv, interval)?;
+                }
                 Ok(saved(&file))
             }),
         }
@@ -2625,9 +2683,12 @@ impl Bench {
         if self.io.is_some() {
             return;
         }
+        let seconds = |tick| self.channels.as_ref().map_or(0.0, |c| c.seconds(tick));
+        let name = action.suggested(seconds).unwrap_or_default();
         let save = |title: &str, extension: &str| {
             let dialog = AsyncFileDialog::new()
                 .set_title(title)
+                .set_file_name(&name)
                 .add_filter(title, &[extension]);
             picker::save_file(ctx, dialog)
         };
@@ -4561,6 +4622,66 @@ mod tests {
         let chosen = from.clone();
         answer(&mut bench, FileAction::Open, move || Some(chosen));
         assert_eq!(bench.to_open.as_ref(), Some(&from));
+    }
+
+    /// Linux's dialogs give the name as it was typed.
+    #[test]
+    fn a_saved_file_has_its_ending() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let from = at("from.tickwave");
+        write(&from, &messages(1000, 3_000, pulses, false, &[]));
+        let mut bench = Bench::new(dir.path());
+        let export_all = || FileAction::Export {
+            from: from.clone(),
+            csv: true,
+            interval: None,
+        };
+        for (action, named, saved) in [
+            (FileAction::Save(from.clone()), "v1.2", "v1.2.tickwave"),
+            (export_all(), "samples", "samples.csv"),
+            (export_all(), "OTHER.CSV", "OTHER.CSV"),
+        ] {
+            let chosen = at(named);
+            answer(&mut bench, action, move || Some(chosen));
+            assert_eq!(bench.notice, Some(format!("Saved {}", at(saved).display())));
+            assert!(at(saved).exists());
+        }
+        let samples = std::fs::read(at("samples.csv")).unwrap();
+
+        // The dialog asked about `kept`, and there is a kept.csv.
+        std::fs::write(at("kept.csv"), "somebody's").unwrap();
+        let chosen = at("kept");
+        answer(&mut bench, export_all(), move || Some(chosen));
+        assert!(bench.take_failure());
+        assert_eq!(std::fs::read(at("kept.csv")).unwrap(), b"somebody's");
+        // Picked by its whole name, it was asked about.
+        let chosen = at("kept.csv");
+        answer(&mut bench, export_all(), move || Some(chosen));
+        assert!(!bench.take_failure());
+        assert_eq!(std::fs::read(at("kept.csv")).unwrap(), samples);
+        assert!(!at("kept.csv.new").exists());
+    }
+
+    #[test]
+    fn a_dialog_starts_with_the_recordings_name_and_part() {
+        let from = PathBuf::from("/tmp/sams-board.tickwave");
+        let export = |csv, interval| FileAction::Export {
+            from: from.clone(),
+            csv,
+            interval,
+        };
+        for (action, name) in [
+            (FileAction::Save(from.clone()), "sams-board.tickwave"),
+            (export(true, None), "sams-board.csv"),
+            (
+                export(false, Some(22_700..22_920)),
+                "sams-board-22.700s-22.920s.sr",
+            ),
+        ] {
+            let suggested = action.suggested(|tick| tick as f64 * 1e-3);
+            assert_eq!(suggested.as_deref(), Some(name));
+        }
     }
 
     /// Save as refuses the open recording's own file, under its name or another for the same file,
