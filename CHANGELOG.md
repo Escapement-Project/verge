@@ -11,7 +11,8 @@ compatibility.
 
 - `verge energy show FILE` says what a recording holds: the average current, the current asleep and
   awake, how often the board wakes and what each pin did. `--battery 220mAh` adds how long that
-  lasts, and `--max-mean 250uA` ends with exit status 4 if the average is over it.
+  lasts, and `--max-mean 250uA` ends with exit status 4 if the average is over it. It warns about a
+  recording that broke off, or that was read under range too often to trust.
 - `verge energy record` ends with the figures for the current, if it wrote a tickwave recording.
 - `verge batch --record list.csv` writes a list of the finished probes for a spreadsheet. In
   verge-gui, "Save list…" on the Batch page does the same.

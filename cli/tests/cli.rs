@@ -2217,6 +2217,7 @@ fn energy_show_says_what_a_recording_holds() {
     };
     show(&["--battery", "220mAh", "--max-mean", "1A"])
         .success()
+        .stderr(predicate::str::is_empty())
         .stdout(predicate::str::contains(average))
         .stdout(predicate::str::contains("on 220 mAh"));
     show(&["--max-mean", "1nA"])
@@ -2234,6 +2235,65 @@ fn energy_show_says_what_a_recording_holds() {
     show(&[])
         .code(1)
         .stderr(predicate::str::contains("It takes a .tickwave file"));
+}
+
+/// A recording that broke off, or that the ranges make unreliable, says so when it is shown too:
+/// whoever reads the file may not have seen it recorded.
+#[test]
+fn energy_show_says_what_is_wrong_with_a_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("doubtful.tickwave");
+    let record = |scenario: &str, options: &[&str]| {
+        tool(scenario)
+            .args(["energy", "record", "--rate", "1k", "--for", "2s", "--out"])
+            .arg(&out)
+            .args(options)
+            .assert()
+    };
+    let show = |args: &[&str]| {
+        Command::cargo_bin("verge")
+            .unwrap()
+            .args(["energy", "show"])
+            .arg(&out)
+            .args(args)
+            .assert()
+    };
+    record("ours-pro-powered-fault", &[]).code(1);
+    show(&["--max-mean", "1A"])
+        .success()
+        .stderr(predicate::str::contains("the capture failed"));
+
+    std::fs::remove_file(&out).unwrap();
+    // Asleep nine tenths of the time, at a current the high range can't read.
+    record("ours-pro-powered", &["--range", "high"]).success();
+    let floor = "90 % of it was read on the high range";
+    show(&[]).success().stderr(predicate::str::contains(floor));
+    for verdict in [["--max-mean", "1A"], ["--battery", "220mAh"]] {
+        show(&verdict)
+            .code(1)
+            .stderr(predicate::str::contains(floor));
+    }
+}
+
+/// Whether a signal is regular is what somebody records it for.
+#[test]
+fn energy_show_says_that_a_pin_is_regular() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("pin.tickwave");
+    tool("ours-pro-powered")
+        .args(["energy", "record", "--dio", "3", "--for", "1s", "--out"])
+        .arg(&out)
+        .assert()
+        .success();
+    Command::cargo_bin("verge")
+        .unwrap()
+        .args(["energy", "show"])
+        .arg(&out)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "rising every 100 ms (10.0 Hz), always the same",
+        ));
 }
 
 /// With the supply off every limit would pass.

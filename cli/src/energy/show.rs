@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
+use escapement_verge_probe::stream::EndReason;
 use escapement_verge_probe::tickwave::{Cycle, Energy, Error, Pin, Summary, UNPOWERED_VOLTS};
 use escapement_verge_probe::{Cancel, dio};
 
@@ -46,8 +47,15 @@ fn quantity(text: &str, unit: &str) -> Option<f64> {
     (value.is_finite() && value > 0.0).then_some(value * scale)
 }
 
+/// The part of a recording read under range, from 0 to 1, past which its average is no answer. A
+/// recording that switches ranges has a few such samples after each wake-up.
+const UNDER_RANGE_LIMIT: f64 = 0.1;
+
 pub fn show(args: &ShowArgs, cancel: &Cancel) -> Result<()> {
     let summary = read(&args.file, cancel)?;
+    if let Some(why) = ended_early(summary.end) {
+        tracing::warn!("{why}");
+    }
     let Some(energy) = &summary.energy else {
         if args.max_mean.is_some() || args.battery.is_some() {
             bail!("{} recorded no current", args.file.display());
@@ -72,12 +80,11 @@ pub fn show(args: &ShowArgs, cancel: &Cancel) -> Result<()> {
     {
         outputln!("{line}");
     }
-    if energy.peak_volts < UNPOWERED_VOLTS {
-        let nothing = "it read 0 V throughout: nothing fed the target";
+    if let Some(why) = untrusted(energy) {
         if args.battery.is_some() || args.max_mean.is_some() {
-            bail!("{nothing}, so its current says nothing");
+            bail!("{why}");
         }
-        tracing::warn!("{nothing}");
+        tracing::warn!("{why}");
     }
     if let Some(capacity) = args.battery {
         outputln!(
@@ -97,6 +104,38 @@ pub fn show(args: &ShowArgs, cancel: &Cancel) -> Result<()> {
         return Err(Ended::quietly(EXIT_OVER_LIMIT).into());
     }
     Ok(())
+}
+
+/// What to say of a stream that ended before anybody asked it to.
+fn ended_early(end: Option<EndReason>) -> Option<&'static str> {
+    match end {
+        Some(EndReason::Asked | EndReason::Stopped) => None,
+        Some(EndReason::Failed) => {
+            Some("the capture failed: the recording holds only what came before")
+        }
+        Some(EndReason::Restarted) => {
+            Some("another program started a capture, which ended this recording")
+        }
+        Some(EndReason::Other(_)) | None => {
+            Some("the recording broke off, as when the probe is unplugged")
+        }
+    }
+}
+
+/// Why a recording's average says nothing about the target, if it doesn't.
+fn untrusted(energy: &Energy) -> Option<String> {
+    if energy.peak_volts < UNPOWERED_VOLTS {
+        return Some(
+            "it read 0 V throughout: nothing fed the target, so its current says nothing"
+                .to_owned(),
+        );
+    }
+    (energy.under_range > UNDER_RANGE_LIMIT).then(|| {
+        format!(
+            "{:.0} % of it was read on the high range, too near that range's floor to trust. Record it again with the range on auto",
+            energy.under_range * 100.0
+        )
+    })
 }
 
 fn read(path: &Path, cancel: &Cancel) -> Result<Summary> {
@@ -207,6 +246,8 @@ fn pin(pin: &Pin) -> String {
         let (shortest, longest) = (si(period.shortest, "s"), si(period.longest, "s"));
         if shortest != longest {
             line += &format!(", {shortest} at the shortest and {longest} at the longest");
+        } else if pin.edges > 4 {
+            line += ", always the same";
         }
     }
     line += &format!(", high {:.1} % of the time", pin.high * 100.0);

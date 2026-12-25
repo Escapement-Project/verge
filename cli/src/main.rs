@@ -245,7 +245,8 @@ enum DioAction {
     ///
     /// A crash loses about the last second. The probe reports its time while the pins are quiet,
     /// so the recording a crash leaves covers quiet stretches too, even before the first edge.
-    /// Once recording ends, verge rewrites the file with full-size blocks.
+    /// Once recording ends, verge rewrites the file with full-size blocks. `verge energy show` says
+    /// what each pin did in it: its edges, how fast they came and how regularly.
     Record(dio_record::RecordArgs),
 }
 

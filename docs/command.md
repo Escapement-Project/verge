@@ -360,7 +360,8 @@ file `.tickwave`; a `.sr` or `.csv` name is refused, since the file holds neithe
 names is a digital channel, all four unless you name some. The probe stamps an edge as its interrupt
 takes it, a little after the edge itself, to 7 ns. There are no energy readings. A Pro without its
 energy measurement circuit records the same way. Any other Pro records its pins beside its energy
-capture, with [`verge energy record --dio`](#energy).
+capture, with [`verge energy record --dio`](#energy). `verge energy show` says what each pin did in
+the file: its edges, how often it rose and how regularly.
 
 The recording goes through Verge Aux, so a debugger can hold the probe meanwhile, and `verge dio`
 can drive the pins through CMSIS-DAP while it runs. It runs until `--for` is up, or until Ctrl-C.
@@ -415,7 +416,9 @@ the figures for the current too, after it writes a tickwave recording.
 
 `record` fails if the voltage read 0 V throughout, because nothing fed your board and the current
 says nothing. With `--dio` it succeeds, since the pins need no supply. `show` warns about such a
-recording, and fails if you asked for `--battery` or `--max-mean`.
+recording, and fails if you asked for `--battery` or `--max-mean`. It does the same if more than a
+tenth of the recording was [under range](energy.md#the-two-current-ranges), and warns if the
+recording broke off.
 
 `record` also fails if the capture failed, or ended before the time you gave with `--for`. It keeps
 what it has recorded.
