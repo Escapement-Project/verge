@@ -82,6 +82,8 @@ you can see what a signal on your board did as the current changed.
   after at 1,000.
 - At 62,500 and 100,000 samples a second, the probe averages half as many readings of the voltage
   and current to make room for it, so those two are noisier.
+- While the current is read on the high range, the signal moves that reading a little: by up to 20 µA
+  at 100,000 samples a second, and 2 µA at 25,000.
 - With nothing connected it reads 0 V, and it may not read the last tens of millivolts above that.
 - It isn't calibrated.
 
