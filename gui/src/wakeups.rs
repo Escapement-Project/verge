@@ -120,7 +120,7 @@ impl Finder {
         let wobble = (self.asleep.2 / n - asleep * asleep).max(0.0).sqrt();
         (awake - asleep > CLEAR * wobble).then(|| WakeUps {
             count: self.count,
-            every: (self.cycles.0 > 0).then(|| self.cycles.1 as f64 / self.cycles.0 as f64),
+            every: (self.cycles.0 > 0).then_some(self.cycles.1 as f64 / self.cycles.0 as f64),
             awake: self.awake as f64 / self.count as f64,
             charge: self.charge / self.count as f64,
         })
