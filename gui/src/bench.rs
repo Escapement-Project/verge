@@ -3,8 +3,8 @@
 //! of frames.
 
 use crate::app::{
-    Fill, answers, board_label, choice, edged, firmware_label, label, outline, sentence,
-    sentence_case,
+    Fill, answers, board_label, choice, choice_button, edged, firmware_label, label, outline,
+    sentence, sentence_case,
 };
 use crate::bench_worker::{Command, DioChange, Refusal, Status, group_name};
 use crate::style::{self, Role, space, text};
@@ -198,7 +198,9 @@ impl Figures {
     fn line(&self, ui: &mut Ui, whose: &str, note: &str, hover: &str) {
         let face = style::face(ui.ctx());
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = space::M;
+            // The four figures keep to one line in the smallest window.
+            let narrow = ui.available_width() < 540.0;
+            ui.spacing_mut().item_spacing.x = if narrow { space::S } else { space::M };
             for (name, value) in MAIN.into_iter().zip(&self.values) {
                 let words = if name == MAIN[0] {
                     whose.to_owned()
@@ -226,7 +228,6 @@ impl Figures {
                 ui.add(egui::Label::new(note).extend()).on_hover_text(hover);
             }
         });
-        ui.add_space(space::S);
     }
 }
 
@@ -340,6 +341,8 @@ const AHEAD: Duration = Duration::from_millis(50);
 const MARKER_PAGE: usize = 50;
 /// The strip's height under the graph.
 const STRIP: f32 = 64.0;
+/// The panel's column of names, at most what lets two columns of "25.1 years" fit beside it.
+const NAMES: f32 = 72.0;
 /// What the trace keeps over the least height the graph can draw it at: the strip under the graph
 /// goes first.
 const TRACE_ROOM: f32 = 80.0;
@@ -348,7 +351,6 @@ const TRACE_ROOM: f32 = 80.0;
 /// turning the supply off under a capture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Question {
-    Start,
     Restart,
     /// Deleting the recording at this path.
     Discard(PathBuf),
@@ -722,10 +724,9 @@ impl Bench {
             && *span <= 0
         {
             *span = channels.ticks(self.span_seconds);
-            // A finished recording shorter than the span opens whole.
+            // A finished recording opens whole.
             if self.live.is_none()
                 && let Some(extent) = viewer.recording(Recording::extent)
-                && extent.end - extent.start < *span
             {
                 self.state.window = Window::At(extent);
             }
@@ -772,7 +773,7 @@ impl Bench {
     /// Withdraws a question about the unit, which no longer stands once it is another or none. A
     /// question about the open recording stands.
     fn unit_questions(&mut self) {
-        if matches!(self.asking, Some(Question::Start | Question::Restart)) {
+        if self.asking == Some(Question::Restart) {
             self.asking = None;
         }
     }
@@ -1007,9 +1008,6 @@ impl Bench {
                 })
                 .response
                 .labelled_by(name.id);
-            if let Some(unit) = chosen {
-                ui.label(text(Role::Label, what(unit)).color(face.ink_2));
-            }
         });
         let refused = chosen.and_then(refusal);
         match chosen {
@@ -1018,11 +1016,30 @@ impl Bench {
             }
             _ => self.disconnect(backend),
         }
-        if let Some(unit) = chosen.filter(|unit| unit.takes_restart())
-            && !self.stopped
-        {
-            ui.add_space(space::S);
-            if self.asking == Some(Question::Restart) {
+        if let Some(unit) = chosen {
+            let restarts = unit.takes_restart() && !self.stopped;
+            let question = restarts && self.asking == Some(Question::Restart);
+            let line = vec2(ui.available_width(), ui.spacing().interact_size.y);
+            let ends = egui::Layout::right_to_left(egui::Align::Center);
+            ui.allocate_ui_with_layout(line, ends, |ui| {
+                if restarts && !question {
+                    let free = !recording && !asking && self.restarting.is_none();
+                    let response = outline(ui, "Restart", free)
+                        .on_hover_text("Restarts the probe, as unplugging it would.");
+                    if response.clicked() {
+                        self.asking = Some(Question::Restart);
+                    }
+                    if recording {
+                        response.on_disabled_hover_text("Stop recording first.");
+                    }
+                }
+                let what = text(Role::Label, what(unit)).color(face.ink_2);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add_enabled(!asking, egui::Label::new(what).wrap());
+                });
+            });
+            if question {
+                ui.add_space(space::S);
                 edged(
                     ui,
                     style::Status::Attention,
@@ -1039,16 +1056,6 @@ impl Bench {
                     }
                     Some(false) => self.asking = None,
                     None => {}
-                }
-            } else {
-                let free = !recording && !asking && self.restarting.is_none();
-                let response = outline(ui, "Restart", free)
-                    .on_hover_text("Restarts the probe, as unplugging it would.");
-                if response.clicked() {
-                    self.asking = Some(Question::Restart);
-                }
-                if recording {
-                    response.on_disabled_hover_text("Stop recording first.");
                 }
             }
         }
@@ -1075,7 +1082,6 @@ impl Bench {
                     }
                     if status.energy {
                         self.acquisition(ui, &status, asking, backend);
-                        ui.add_enabled_ui(!asking, |ui| calibration(ui, &status));
                     } else {
                         let note = if status.board == Some(BoardKind::Pro) {
                             "This Pro has no energy measurement circuit fitted, so it measures no \
@@ -1123,15 +1129,21 @@ impl Bench {
             ui.add_space(space::S);
             edged(ui, style::Status::Attention, &notice);
         }
+        ui.add_enabled_ui(!asking, |ui| {
+            self.measurements(ui);
+            self.markers(ui);
+        });
         let refused_session = self.status.as_ref().is_some_and(|s| s.refused.is_some());
         if refused.is_none() && !refused_session && !self.stopped {
             self.dio(ui, chosen, asking, backend);
+            if let Some(status) = self
+                .status
+                .as_ref()
+                .filter(|s| s.connected && s.energy && self.restarting.is_none())
+            {
+                ui.add_enabled_ui(!asking, |ui| calibration(ui, status));
+            }
         }
-        ui.add_enabled_ui(!asking, |ui| {
-            self.markers(ui);
-            self.measurements(ui);
-            self.kept(ui);
-        });
     }
 
     /// The way to an update, for a unit Bench refuses for what it runs.
@@ -1426,10 +1438,15 @@ impl Bench {
         }
     }
 
-    /// Selects a marker and centres the view on it, `width` wide.
+    /// Selects a marker and centres the view on it, `width` wide. A view of the whole recording
+    /// shows it already.
     fn pick_marker(&mut self, cursor: MarkerCursor, id: String, width: i64) {
         self.marker_selected = Some(cursor);
         self.state.note = Some(id);
+        let whole = self.answer_now().and_then(|a| a.extent.clone());
+        if whole.is_some_and(|whole| self.state.window == Window::At(whole)) {
+            return;
+        }
         let width = width.max(1);
         let start = cursor.tick - width / 2;
         self.state.window = Window::At(start..start + width);
@@ -1485,6 +1502,11 @@ impl Bench {
                     text(Role::Figures, if status.supply { "on" } else { "off" })
                         .color(if status.supply { face.ink } else { face.ink_2 }),
                 );
+                if let Some(mv) = status.millivolts.filter(|_| status.energy) {
+                    let volts = si(f64::from(mv) * 1e-3, "V");
+                    ui.label(text(Role::Figures, volts).color(face.ink_2))
+                        .on_hover_text("Measured at the target.");
+                }
             });
         });
         if self.off_confirm {
@@ -1515,16 +1537,9 @@ impl Bench {
         if !status.energy {
             return;
         }
-        ui.label(
-            match status.millivolts {
-                None => text(Role::Body, "No reading without a capture"),
-                Some(mv) => text(
-                    Role::Figures,
-                    format!("measured {}", si(f64::from(mv) * 1e-3, "V")),
-                ),
-            }
-            .color(face.ink_2),
-        );
+        if status.millivolts.is_none() {
+            ui.label(text(Role::Body, "No reading without a capture").color(face.ink_2));
+        }
         let total = match status.total {
             Some(EnergyTotal::Total(total)) => Some(format!(
                 "total {} over {} samples since the start",
@@ -1585,7 +1600,6 @@ impl Bench {
                 .wrap(),
             );
         }
-        let question = self.asking == Some(Question::Start);
         ui.add_enabled_ui(!asking, |ui| {
             if status.capturing {
                 // Recording a running capture keeps its rate and ranges.
@@ -1647,19 +1661,26 @@ impl Bench {
                     .wrap(),
                 );
             }
-            if !question {
-                let words = if status.capturing {
-                    "Record running capture"
-                } else {
-                    "Start recording"
-                };
-                if outline(ui, words, true).clicked() {
-                    if status.capturing {
-                        self.start(backend);
-                    } else {
-                        self.asking = Some(Question::Start);
-                    }
-                }
+            let words = if status.capturing {
+                "Record running capture"
+            } else {
+                "Start recording"
+            };
+            if outline(ui, words, true).clicked() {
+                self.start(backend);
+            }
+            if !status.capturing {
+                ui.add(
+                    egui::Label::new(
+                        text(
+                            Role::Body,
+                            "Starting clears the probe's energy total. It can also cut the \
+                             target's power for about 0.2 s, while the probe calibrates.",
+                        )
+                        .color(face.ink_2),
+                    )
+                    .wrap(),
+                );
             }
             if status.dio_reason.is_some() {
                 ui.add(
@@ -1674,21 +1695,6 @@ impl Bench {
                 );
             }
         });
-        if question {
-            ui.add_space(space::S);
-            edged(
-                ui,
-                style::Status::Attention,
-                "Starting clears the probe's energy total. Calibration can cut the target's \
-                 power for about 0.2 s.",
-            );
-            ui.add_space(space::S);
-            match answers(ui, "Start recording", Fill::ink(face), true) {
-                Some(true) => self.start(backend),
-                Some(false) => self.asking = None,
-                None => {}
-            }
-        }
     }
 
     /// The visible window's readings and the selection's, side by side.
@@ -1702,7 +1708,25 @@ impl Bench {
         };
         let face = style::face(ui.ctx());
         ui.add_space(space::L);
-        label(ui, "Measurements");
+        let window = answer.statistics.first();
+        // The answer's selection is the one asked; one moved since waits for its own.
+        let selection = self.state.selection.as_ref().map(|selection| {
+            answer
+                .statistics
+                .get(1)
+                .filter(|statistics| statistics.interval == *selection)
+        });
+        if channels.i.is_some() {
+            if let Some(cycle) = self.whole_measurements(ui, selection) {
+                self.show_longest(&cycle);
+            }
+            ui.add_space(space::S);
+        } else {
+            label(ui, "Measurements");
+        }
+        let Some(channels) = self.channels.as_ref() else {
+            return;
+        };
         if let Some(selection) = self.state.selection.clone() {
             let mut changed = None;
             ui.horizontal(|ui| {
@@ -1738,18 +1762,10 @@ impl Bench {
                 }
             });
         }
-        let window = answer.statistics.first();
-        // The answer's selection is the one asked; one moved since waits for its own.
-        let selection = self.state.selection.as_ref().map(|selection| {
-            answer
-                .statistics
-                .get(1)
-                .filter(|statistics| statistics.interval == *selection)
-        });
         egui::Grid::new("bench-measurements")
             .num_columns(3)
-            .spacing(vec2(space::M, space::XS))
-            .min_col_width(60.0)
+            .spacing(vec2(space::S, space::XS))
+            .min_col_width(NAMES)
             .show(ui, |ui| {
                 ui.label("");
                 label(ui, "Window");
@@ -1812,13 +1828,43 @@ impl Bench {
                     });
                 }
                 ui.end_row();
+            });
+    }
+
+    /// The recording's own figures, beside those of the recording compared with or else of the
+    /// selection. Gives the wake-ups whose longest the user asks to see.
+    fn whole_measurements(
+        &mut self,
+        ui: &mut Ui,
+        selection: Option<Option<&Statistics>>,
+    ) -> Option<Cycle> {
+        let face = style::face(ui.ctx());
+        let rhythm = self.rhythm();
+        ui.horizontal(|ui| {
+            label(ui, "Measurements");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let size = ui.add(
+                    egui::DragValue::new(&mut self.battery)
+                        .range(1.0..=1e6)
+                        .max_decimals(1)
+                        .suffix(" mAh"),
+                );
+                let name = label(ui, "Battery");
+                size.labelled_by(name.id);
+            });
+        });
+        egui::Grid::new("bench-whole")
+            .num_columns(3)
+            .spacing(vec2(space::S, space::XS))
+            .min_col_width(NAMES)
+            .show(ui, |ui| {
                 ui.label("");
                 label(ui, "Recording").on_hover_text("All of it, whatever the graph shows.");
                 let beside = if let Some(kept) = &self.compared {
                     label(ui, "Compared").on_hover_text(&kept.figures.about);
                     Some(Some(kept.rhythm))
                 } else {
-                    columns.get(1).map(|part| {
+                    selection.map(|part| {
                         label(ui, "Selection").on_hover_text(
                             "Needs two whole wake-ups: one, or none, says little of how the \
                              board goes on.",
@@ -1827,8 +1873,19 @@ impl Bench {
                     })
                 };
                 ui.end_row();
-                let rhythms: Vec<Option<Rhythm>> =
-                    std::iter::once(self.rhythm()).chain(beside).collect();
+                let rhythms: Vec<Option<Rhythm>> = std::iter::once(rhythm).chain(beside).collect();
+                label(ui, "Battery life");
+                for rhythm in &rhythms {
+                    let words = match rhythm {
+                        None => "…".to_owned(),
+                        Some(rhythm) => rhythm.mean.map_or_else(
+                            || "–".to_owned(),
+                            |mean| battery_life(self.battery, mean),
+                        ),
+                    };
+                    ui.label(text(Role::Figures, words).color(face.ink));
+                }
+                ui.end_row();
                 for (name, value) in RHYTHM {
                     label(ui, name).on_hover_text(
                         "Found in the current once the recording has ended. A wake-up starts \
@@ -1845,31 +1902,21 @@ impl Bench {
                     }
                     ui.end_row();
                 }
-                label(ui, "Battery life");
-                for rhythm in &rhythms {
-                    let words = match rhythm {
-                        None => "…".to_owned(),
-                        Some(rhythm) => rhythm.mean.map_or_else(
-                            || "–".to_owned(),
-                            |mean| battery_life(self.battery, mean),
-                        ),
-                    };
-                    ui.label(text(Role::Figures, words).color(face.ink));
-                }
-                ui.end_row();
             });
-        if channels.i.is_some() {
-            ui.horizontal(|ui| {
-                let name = label(ui, "Battery");
-                ui.add(
-                    egui::DragValue::new(&mut self.battery)
-                        .range(1.0..=1e6)
-                        .max_decimals(1)
-                        .suffix(" mAh"),
-                )
-                .labelled_by(name.id);
-            });
-        }
+        let cycle = rhythm?.cycle??;
+        let words = format!("Show the longest, at {:.2} s", cycle.longest_at);
+        outline(ui, &words, true).clicked().then_some(cycle)
+    }
+
+    /// Selects the longest wake-up of `cycle`, with some of the sleep around it in view.
+    fn show_longest(&mut self, cycle: &Cycle) {
+        let Some(channels) = &self.channels else {
+            return;
+        };
+        let start = channels.ticks(cycle.longest_at);
+        let width = channels.ticks(cycle.longest);
+        self.state.selection = Some(start..start + width);
+        self.state.window = Window::At(start - 2 * width..start + 3 * width);
     }
 
     /// Takes in the open recording's own figures, and starts reading what is still to be read.
@@ -2027,7 +2074,10 @@ impl Bench {
             edged(
                 ui,
                 style::Status::Attention,
-                &format!("Delete {name} from disk? It cannot be undone."),
+                &format!(
+                    "Delete {name} from {}? It cannot be undone.",
+                    path.parent().unwrap_or(Path::new("disk")).display()
+                ),
             );
             ui.add_space(space::S);
             match answers(ui, "Delete", Fill::ink(face), true) {
@@ -2044,125 +2094,106 @@ impl Bench {
         let open = self.path.is_some() && self.viewer.is_some();
         let pairs = self.channels.as_ref().is_some_and(|c| c.i.is_some());
         let exportable = open && !self.recording() && pairs;
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             if outline(ui, "Open…", idle).clicked() {
                 self.ask_file(ui.ctx(), FileAction::Open);
             }
+            if self.recovered.is_empty() && self.path.is_none() {
+                return;
+            }
+            ui.add_space(space::S);
+            let name = label(ui, "Kept on disk");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if outline(ui, "Discard…", idle && open && !self.recording()).clicked()
+                    && let Some(path) = self.path.clone()
+                {
+                    self.asking = Some(Question::Discard(path));
+                }
+                // A file the file thread is compacting can't take a second reader: Windows
+                // refuses the rename while one holds it.
+                ui.add_enabled_ui(idle, |ui| self.kept_list(ui, name.id));
+            });
+        });
+        ui.add_space(space::S);
+        // No button's words change with what is selected: the ones after it would move.
+        ui.horizontal_wrapped(|ui| {
             if outline(ui, "Save as…", idle && open && !self.recording()).clicked()
                 && let Some(from) = self.path.clone()
             {
                 self.ask_file(ui.ctx(), FileAction::Save(from));
             }
-            ui.add_space(space::S);
-            // The label and its buttons wrap as one.
-            ui.horizontal(|ui| {
-                label(
-                    ui,
-                    if self.state.selection.is_some() {
-                        "Export selection"
-                    } else {
-                        "Export"
-                    },
-                )
-                .on_hover_text("Exports keep whole samples at the selection's ends.");
-                let why = if open && !pairs {
-                    "This recording holds DIO edges only. CSV and sigrok exports need voltage and \
-                     current samples."
-                } else if self.recording() {
-                    "Export once the recording stops."
-                } else {
-                    "Open a recording to export it."
-                };
-                for (words, csv) in [("CSV…", true), ("sigrok…", false)] {
-                    let response = outline(ui, words, idle && exportable);
-                    if response.clicked()
-                        && let Some(from) = self.path.clone()
-                    {
-                        let interval = self.state.selection.clone();
-                        self.ask_file(
-                            ui.ctx(),
-                            FileAction::Export {
-                                from,
-                                csv,
-                                interval,
-                            },
-                        );
-                    }
-                    if idle {
-                        response.on_disabled_hover_text(why);
-                    }
-                }
-            });
-            ui.add_space(space::S);
-            if outline(ui, "Discard…", idle && open && !self.recording()).clicked()
-                && let Some(path) = self.path.clone()
-            {
-                self.asking = Some(Question::Discard(path));
-            }
             let comparing = self.compared.is_some();
             let whole =
                 self.live.is_none() && self.whole.as_ref().is_some_and(|w| w.mean().is_some());
-            ui.add_enabled_ui(comparing || whole, |ui| {
-                if choice(ui, "Compare", comparing)
-                    .on_hover_text(if comparing {
-                        "Lets go of the recording kept to compare with."
-                    } else {
-                        "Keeps this recording's figures, to compare the next one you open or \
-                         make with."
-                    })
-                    .on_disabled_hover_text(
-                        "Compares whole recordings, so it needs one that has ended.",
-                    )
-                    .clicked()
-                {
-                    self.compared = match (comparing, self.whole_figures(), self.rhythm()) {
-                        (false, Some(figures), Some(rhythm)) => Some(Kept { figures, rhythm }),
-                        _ => None,
-                    };
-                }
-            });
-            // The name takes what is left of the line, and is cut short first.
-            if let Some(path) = &self.path {
-                ui.add_space(space::S);
-                ui.add(
-                    egui::Label::new(
-                        text(
-                            Role::Code,
-                            path.file_name().unwrap_or_default().to_string_lossy(),
-                        )
-                        .color(face.ink_2),
-                    )
-                    .truncate(),
+            let compare = choice_button(face, "Compare", comparing);
+            if ui
+                .add_enabled(comparing || whole, compare)
+                .on_hover_text(if comparing {
+                    "Lets go of the recording kept to compare with."
+                } else {
+                    "Keeps this recording's figures, to compare the next one you open or make \
+                     with."
+                })
+                .on_disabled_hover_text(
+                    "Compares whole recordings, so it needs one that has ended.",
                 )
-                .on_hover_text(path.display().to_string());
+                .clicked()
+            {
+                self.compared = match (comparing, self.whole_figures(), self.rhythm()) {
+                    (false, Some(figures), Some(rhythm)) => Some(Kept { figures, rhythm }),
+                    _ => None,
+                };
+            }
+            let why = if open && !pairs {
+                "This recording holds DIO edges only. CSV and sigrok exports need voltage and \
+                 current samples."
+            } else if self.recording() {
+                "Export once the recording stops."
+            } else {
+                "Open a recording to export it."
+            };
+            let what = if self.state.selection.is_some() {
+                "Exports the selection, with whole samples at its ends. Clear it to export all."
+            } else {
+                "Exports the whole recording."
+            };
+            for (words, csv) in [("Export CSV…", true), ("Export sigrok…", false)] {
+                let response = outline(ui, words, idle && exportable).on_hover_text(what);
+                if response.clicked()
+                    && let Some(from) = self.path.clone()
+                {
+                    let interval = self.state.selection.clone();
+                    self.ask_file(
+                        ui.ctx(),
+                        FileAction::Export {
+                            from,
+                            csv,
+                            interval,
+                        },
+                    );
+                }
+                if idle {
+                    response.on_disabled_hover_text(why);
+                }
             }
         });
     }
 
-    /// Recordings kept in the record directory, which a recording adds to until one is
-    /// discarded.
-    fn kept(&mut self, ui: &mut Ui) {
-        if self.recovered.is_empty() {
-            return;
-        }
-        ui.add_space(space::L);
-        let name = label(ui, "Kept on disk");
-        // A file the file thread is compacting can't take a second reader: Windows refuses the
-        // rename while one holds it.
-        let idle = self.io.is_none() && self.compactions.is_empty();
-        ui.add_enabled_ui(idle, |ui| self.kept_list(ui, name.id));
-    }
-
+    /// The open recording, and the ones in the record directory to open instead. A recording adds
+    /// to them until it is discarded.
     fn kept_list(&mut self, ui: &mut Ui, name: egui::Id) {
-        egui::ComboBox::from_id_salt("bench-retained")
+        let shown = if self.path.is_some() {
+            self.name()
+        } else {
+            match self.recovered.len() {
+                1 => "1 recording".to_owned(),
+                n => format!("{n} recordings"),
+            }
+        };
+        let list = egui::ComboBox::from_id_salt("bench-retained")
             .width(ui.available_width())
-            .selected_text(text(
-                Role::Code,
-                match self.recovered.len() {
-                    1 => "1 recording".to_owned(),
-                    n => format!("{n} recordings"),
-                },
-            ))
+            .truncate()
+            .selected_text(text(Role::Code, shown))
             .show_ui(ui, |ui| {
                 for path in self.recovered.clone() {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -2176,6 +2207,9 @@ impl Bench {
             })
             .response
             .labelled_by(name);
+        if let Some(path) = &self.path {
+            list.on_hover_text(path.display().to_string());
+        }
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
@@ -2213,6 +2247,15 @@ impl Bench {
                     };
                 }
             }
+            // One being written has no whole yet.
+            if self.live.is_none()
+                && let Some(whole) = self.answer_now().and_then(|a| a.extent.clone())
+            {
+                let on = self.state.window == Window::At(whole.clone());
+                if choice(ui, "All", on).clicked() {
+                    self.state.window = Window::At(whole);
+                }
+            }
             if trace || rate.is_some() {
                 ui.add_space(space::M);
             }
@@ -2239,22 +2282,31 @@ impl Bench {
     /// comparing, the recording's own and the ones it is compared with, which are of whole
     /// recordings too.
     fn headline(&mut self, ui: &mut Ui) {
-        let comparing = self.compared.is_some();
-        if let Some(figures) = self.figures()
-            && (!comparing || self.state.selection.is_some())
-        {
+        let figures = self.figures();
+        if self.compared.is_none() {
+            if let Some(figures) = figures {
+                figures.line(ui, figures.whose, &figures.how, HOW);
+                ui.add_space(space::S);
+            }
+            return;
+        }
+        // The panel has the selection's too, so a small window goes without them here.
+        let room = ui.available_height() > 480.0;
+        if let Some(figures) = figures.filter(|_| room && self.state.selection.is_some()) {
             figures.line(ui, figures.whose, &figures.how, HOW);
         }
-        let Some(kept) = &self.compared else { return };
         let now = self.whole_figures();
         if let Some(now) = &now {
-            now.line(ui, now.whose, &now.how, HOW);
+            now.line(ui, now.whose, if room { &now.how } else { "" }, HOW);
         }
-        let change = now
-            .and_then(|now| Some(now.mean? / kept.figures.mean?))
-            .map_or_else(String::new, change);
-        kept.figures
-            .line(ui, "Compared", &change, &kept.figures.about);
+        if let Some(kept) = &self.compared {
+            let change = now
+                .and_then(|now| Some(now.mean? / kept.figures.mean?))
+                .map_or_else(String::new, change);
+            kept.figures
+                .line(ui, "Compared", &change, &kept.figures.about);
+        }
+        ui.add_space(space::S);
     }
 
     /// The whole recording's main figures.
@@ -2373,7 +2425,7 @@ impl Bench {
         let (Some(viewer), Some(channels)) = (self.viewer.clone(), self.channels.as_ref()) else {
             let size = vec2(
                 ui.available_width(),
-                (ui.available_height() - 48.0).max(160.0),
+                (ui.available_height() - 100.0).max(160.0),
             );
             Frame::new()
                 .fill(face.surface)
@@ -3164,7 +3216,8 @@ mod tests {
         h
     }
     fn click(h: &mut Harness<'_, Bench>, label: &str) {
-        h.get_by_label(label).click();
+        // A press by position lands only on what the panel has scrolled into view.
+        h.get_by_label(label).click_accesskit();
         h.step();
     }
     fn seconds(h: &Harness<'_, Bench>, s: f64) -> i64 {
@@ -3208,18 +3261,16 @@ mod tests {
     }
 
     #[test]
-    fn a_capture_opens_on_its_last_ten_seconds_with_their_readings() {
+    fn a_recording_opens_whole_with_its_readings() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
         let answer = h.state().answer().unwrap();
-        let ten = seconds(&h, 10.0);
-        let end = answer.extent.as_ref().unwrap().end;
-        assert_eq!(answer.window, end - ten..end);
+        assert_eq!(Some(&answer.window), answer.extent.as_ref());
         let i = h.state().channels.as_ref().unwrap().i.unwrap();
         let window = answer.statistics[0].channels[i].as_ref().unwrap();
-        assert_eq!(window.samples, 10_000);
+        assert_eq!(window.samples, 20_000);
         h.step();
-        assert!(h.query_by_label("10000").is_some(), "the samples reading");
+        assert_eq!(row(&h, "Samples"), ["20000"]);
         // The figures the readings take from: amps, and a charge that is their integral.
         let mean = window.mean().unwrap();
         assert!(mean > 0.0018 && mean < 0.0025, "{mean}");
@@ -3547,7 +3598,7 @@ mod tests {
         let statistics = h.state().selection_statistics().unwrap();
         assert_eq!(statistics.channels[i].as_ref().unwrap().samples, 2000);
         h.step();
-        assert_eq!(row(&h, "Samples"), ["10000", "2000"]);
+        assert_eq!(row(&h, "Samples"), ["20000", "2000"]);
         click(&mut h, "Zoom to selection");
         assert_eq!(h.state().state.window, Window::At(selection));
         click(&mut h, "Clear");
@@ -3605,6 +3656,11 @@ mod tests {
     fn a_span_preset_follows_at_its_width_or_keeps_a_moved_windows_end() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
+        let whole = h.state().state.window.clone();
+        h.state_mut().state.window = Window::Follow {
+            span: seconds(&h, 10.0),
+        };
+        h.step();
         click(&mut h, "1s");
         assert_eq!(
             h.state().state.window,
@@ -3619,6 +3675,32 @@ mod tests {
         assert_eq!(
             h.state().state.window,
             Window::At(seconds(&h, 14.0)..seconds(&h, 15.0))
+        );
+        click(&mut h, "All");
+        assert_eq!(h.state().state.window, whole);
+    }
+
+    /// The odd one out is what drains a battery, and one long wake-up in hundreds is a hair's
+    /// width on the graph.
+    #[test]
+    fn the_longest_wake_up_is_a_press_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let odd = |i: u32| {
+            if (7000..7200).contains(&i) {
+                3000
+            } else {
+                node(i)
+            }
+        };
+        let mut h = opened(dir.path(), &messages(1000, 20_000, odd, false, &[]));
+        measured(&mut h);
+        assert_eq!(row(&h, "Longest"), ["200.0 ms"]);
+        click(&mut h, "Show the longest, at 7.00 s");
+        let part = seconds(&h, 7.0)..seconds(&h, 7.2);
+        assert_eq!(h.state().state.selection, Some(part));
+        assert_eq!(
+            h.state().state.window,
+            Window::At(seconds(&h, 6.6)..seconds(&h, 7.6))
         );
     }
 
@@ -3647,6 +3729,10 @@ mod tests {
             h.query_by_label("1 marker-loss report. Some markers are missing.")
                 .is_some()
         );
+        let whole = h.state().state.window.clone();
+        click(&mut h, "2 s · 40 · step 0");
+        assert_eq!(h.state().state.window, whole, "it is in view");
+        click(&mut h, "10s");
         click(&mut h, "2 s · 40 · step 0");
         let at = seconds(&h, 2.0);
         match &h.state().state.window {
@@ -3670,6 +3756,7 @@ mod tests {
             dir.path(),
             &messages(1000, 20_000, pulses, false, &three_markers()),
         );
+        click(&mut h, "10s");
         click(&mut h, "2 s · 40 · step 0");
         settle(&mut h);
         let first = h
@@ -3887,7 +3974,7 @@ mod tests {
         let channels = h.state().channels.as_ref().unwrap();
         assert_eq!((channels.i, channels.lanes.len()), (None, 4));
         h.step();
-        let csv = h.get_by_label("CSV…");
+        let csv = h.get_by_label("Export CSV…");
         assert!(csv.accesskit_node().is_disabled());
         // Shorter than the span, it opens whole.
         let answer = h.state().answer().unwrap();
@@ -3910,8 +3997,32 @@ mod tests {
         h.get_by_label("2.100 s");
     }
 
-    /// The kept recordings are named as recordings, and Discard asks in the panel before it
-    /// deletes one.
+    /// A press meant for one of them never lands on another.
+    #[test]
+    fn the_file_buttons_stay_put_when_something_is_selected() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(dir.path(), &messages(1000, 3_000, pulses, false, &[]));
+        measured(&mut h);
+        let buttons = |h: &Harness<'_, Bench>| {
+            [
+                "Open…",
+                "Discard…",
+                "Save as…",
+                "Compare",
+                "Export CSV…",
+                "Export sigrok…",
+            ]
+            .map(|name| h.get_by_label(name).rect())
+        };
+        let before = buttons(&h);
+        let part = seconds(&h, 1.0)..seconds(&h, 2.0);
+        h.state_mut().select(part);
+        h.run_steps(5);
+        assert_eq!(buttons(&h), before);
+    }
+
+    /// The list of recordings names the open one, and Discard asks, with its folder, before it
+    /// deletes it.
     #[test]
     fn discard_asks_in_the_panel_then_deletes() {
         let dir = tempfile::tempdir().unwrap();
@@ -3923,12 +4034,15 @@ mod tests {
             .expect("the kept list");
         assert_eq!(
             kept.accesskit_node().value().as_deref(),
-            Some("1 recording")
+            Some("demo.tickwave")
         );
         // The graph leaves the question room on the frame after it opens.
         click(&mut h, "Discard…");
         h.run_steps(2);
-        h.get_by_label("Delete demo.tickwave from disk? It cannot be undone.");
+        let folder = path.parent().unwrap().display();
+        h.get_by_label(&format!(
+            "Delete demo.tickwave from {folder}? It cannot be undone."
+        ));
         assert!(path.exists());
         click(&mut h, "Back");
         h.run_steps(2);
@@ -4017,7 +4131,7 @@ mod tests {
         });
         assert!(h.state().0.recovered.contains(&path), "listed as kept");
         h.step();
-        assert!(h.get_by_label("CSV…").accesskit_node().is_disabled());
+        assert!(h.get_by_label("Export CSV…").accesskit_node().is_disabled());
         assert!(h.query_by_label("DIO changes lost 3 times").is_some());
         until(&mut h, "the marker list", |b| {
             b.answer_now().is_some_and(|a| a.markers.list.is_some())
@@ -4286,15 +4400,29 @@ mod tests {
     }
 
     #[test]
-    fn a_followed_span_keeps_its_seconds_across_files_at_other_rates() {
+    fn a_followed_span_keeps_its_seconds_across_recordings_at_other_rates() {
         let dir = tempfile::tempdir().unwrap();
-        let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
-        click(&mut h, "1s");
-        let faster = dir.path().join("captures").join("faster.tickwave");
-        write(&faster, &messages(2000, 20_000, pulses, false, &[]));
-        h.state_mut().open(faster);
-        settle(&mut h);
-        assert_eq!(h.state().state.window, Window::Follow { span: 2000 });
+        std::fs::create_dir_all(dir.path().join("captures")).unwrap();
+        let (mut h, instance) = rig(Bench::new(dir.path()));
+        for (rate, span) in [(1000, 10_000), (2000, 2000)] {
+            let path = dir.path().join("captures").join(format!("{rate}.tickwave"));
+            let mut writer = FileWriter::create(&path, Context::default()).unwrap();
+            let status = recording_status(&instance, &path, Some(writer.snapshots()));
+            h.state_mut().0.receive(status);
+            for message in &messages(rate, 2000, pulses, false, &[]) {
+                writer.ingest(message).unwrap();
+            }
+            until(&mut h, "the recording's view", |b| b.viewer.is_some());
+            h.step();
+            assert_eq!(h.state().0.state.window, Window::Follow { span });
+            h.get_by_label("1s").click();
+            h.step();
+            assert!(writer.close().unwrap());
+            h.state_mut()
+                .0
+                .receive(recording_status(&instance, &path, None));
+            settle(&mut h);
+        }
     }
 
     #[test]
@@ -4500,7 +4628,7 @@ mod tests {
     fn switching_devices_clears_confirmations_and_a_failure_finishes_the_recording() {
         let dir = tempfile::tempdir().unwrap();
         let mut bench = Bench::new(dir.path());
-        bench.asking = Some(Question::Start);
+        bench.asking = Some(Question::Restart);
         bench.off_confirm = true;
         bench.connection = Some("old".into());
         let unit = escapement_verge_probe::detect(

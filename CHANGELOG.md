@@ -24,7 +24,12 @@ compatibility.
   wakes twice in it.
 - Compare in verge-gui sets whole recordings against each other, with the sleep, wake-ups and battery
   life of both side by side.
-- verge-gui shows the current asleep and awake, and the longest wake-up.
+- verge-gui shows the current asleep and awake, and the longest wake-up. "Show the longest" goes to
+  it.
+- verge-gui opens a recording whole. All, beside 1s, 10s and 60s, goes back to that.
+- In verge-gui the figures come before calibration and the pins, and the list of recordings is under
+  the graph. Start recording starts at the first press. What it does to the probe is written below
+  it.
 - When a flash fails, `verge` starts with how to flash the probe again. `verge list` names the
   command for a probe in ISP mode.
 

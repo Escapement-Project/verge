@@ -911,9 +911,6 @@ fn pictures() {
     press(&mut h, "Turn on");
     until(&mut h, "Turn off");
     press(&mut h, "Start recording");
-    until_contains(&mut h, "Starting clears the probe's energy total.");
-    shoot(&mut h, "20b-bench-start-question");
-    press(&mut h, "Start recording");
     until(&mut h, "Stop recording");
     for _ in 0..200 {
         h.step();
@@ -3735,7 +3732,23 @@ fn a_failure_marks_its_step_and_says_what_it_left() {
     assert!(h.query_by_label("Write: failed").is_none());
 }
 
-/// Bench asks before starting a capture in its own panel, with the rest of the panel held until
+/// One press starts a recording: what it does to the probe is said beside the button.
+#[test]
+fn a_recording_starts_on_the_first_press() {
+    let dir = record_dir("first-press");
+    let bus = SimBus::scenario("ours-pro").unwrap();
+    let mut h = harness(window_on(bus, dir.clone(), false));
+    until(&mut h, "Update to v0.3.0");
+    press(&mut h, "Bench");
+    until(&mut h, "Start recording");
+    h.get_by_label_contains("Starting clears the probe's energy total.");
+    press(&mut h, "Start recording");
+    until(&mut h, "Stop recording");
+    drop(h);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Bench asks before restarting a probe in its own panel, with the rest of the panel held until
 /// the answer; Escape answers Back.
 #[test]
 fn bench_asks_inline_and_holds_the_panel() {
@@ -3743,11 +3756,11 @@ fn bench_asks_inline_and_holds_the_panel() {
     until(&mut h, "Update to v0.3.0");
     press(&mut h, "Bench");
     until(&mut h, "Start recording");
-    press(&mut h, "Start recording");
-    h.get_by_label_contains("Starting clears the probe's energy total.");
-    let confirm = h.get_by_label("Start recording");
+    press(&mut h, "Restart");
+    h.get_by_label_contains("a Pro's target supply turns off");
+    let confirm = h.get_by_label("Restart");
     assert!(confirm.is_focused());
-    for held in ["High range", "Turn on", "DIO3 output", "Restart"] {
+    for held in ["High range", "Turn on", "DIO3 output", "Start recording"] {
         assert!(
             h.get_by_label(held).accesskit_node().is_disabled(),
             "{held}"
@@ -3755,7 +3768,10 @@ fn bench_asks_inline_and_holds_the_panel() {
     }
     h.key_press(egui::Key::Escape);
     h.step();
-    assert!(h.query_by_label_contains("Starting clears").is_none());
+    assert!(
+        h.query_by_label_contains("a Pro's target supply turns off")
+            .is_none()
+    );
     assert!(!h.get_by_label("High range").accesskit_node().is_disabled());
 }
 
