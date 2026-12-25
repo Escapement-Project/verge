@@ -172,11 +172,13 @@ impl DoneList {
             return;
         };
         self.dialog = None;
-        if let Ok(Some(path)) = answer {
-            self.saved = Some(match self.save(&path) {
-                Ok(()) => Ok(path),
-                Err(error) => Err(format!("Saving {} failed: {error}", path.display())),
+        if let Ok(Some(chosen)) = answer {
+            let saved = crate::bench::destination(chosen, "csv").and_then(|path| {
+                self.save(&path)
+                    .map_err(|error| format!("Saving {} failed: {error}", path.display()))?;
+                Ok(path)
             });
+            self.saved = Some(saved);
         }
     }
 

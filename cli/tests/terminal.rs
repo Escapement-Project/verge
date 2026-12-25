@@ -35,16 +35,24 @@ fn answer(p: &mut PtySession, key: &str) {
     p.flush().unwrap();
 }
 
-/// `update` asks to download the release, and only then asks to flash it, naming it.
+/// `update` asks once, before it downloads anything, and says first what Verge replaces.
 #[test]
-fn update_asks_to_download_then_to_flash() {
+fn update_asks_once_and_says_what_it_replaces() {
     let mut p = tool("stock", &["update"]);
-    p.exp_string(DOWNLOAD).unwrap();
+    let before = p.exp_string(DOWNLOAD).unwrap();
+    assert!(
+        before.contains("This replaces NXP's firmware on the probe. To go back,"),
+        "{before}"
+    );
     answer(&mut p, "y");
-    p.exp_string("Flash release v0.3.0 (mculink-verge-v0.3.0.s19) onto QK7RM2VTX8D41")
-        .unwrap();
+    let rest = p.exp_eof().unwrap();
+    assert!(rest.contains("now runs Verge, build v0.3.0"), "{rest}");
+    assert!(!rest.contains("[y/N]"), "{rest}");
+
+    let mut p = tool("ours", &["update"]);
+    let before = p.exp_string(DOWNLOAD).unwrap();
+    assert!(!before.contains("This replaces"), "{before}");
     answer(&mut p, "n");
-    p.exp_string("Nothing was flashed.").unwrap();
     p.exp_eof().unwrap();
 }
 
@@ -56,7 +64,7 @@ fn a_no_to_the_download_ends_there() {
     answer(&mut p, "n");
     let rest = p.exp_eof().unwrap();
     assert!(rest.contains("Nothing was flashed."), "{rest}");
-    assert!(!rest.contains("Flash release"), "{rest}");
+    assert!(!rest.contains("[y/N]"), "{rest}");
 }
 
 /// A batch whose release has to be downloaded asks once, before the download, and arms on that
@@ -100,9 +108,6 @@ fn a_terminal_picks_among_the_units_that_fit() {
     p.send("\r").unwrap();
     p.flush().unwrap();
     p.exp_string(DOWNLOAD).unwrap();
-    answer(&mut p, "y");
-    p.exp_string("Flash release v0.3.0 (mculink-verge-v0.3.0.s19) onto QK7RM2VTX8D41")
-        .unwrap();
     answer(&mut p, "n");
     p.exp_string("Nothing was flashed.").unwrap();
     p.exp_eof().unwrap();
@@ -167,14 +172,11 @@ fn ctrl_c_at_a_question_stops_the_run() {
 fn a_long_question_is_drawn_once() {
     let mut p = tool("stock", &["update"]);
     p.exp_string(DOWNLOAD).unwrap();
-    answer(&mut p, "y");
-    p.exp_string("Flash release v0.3.0 (mculink-verge-v0.3.0.s19) onto")
-        .unwrap();
     answer(&mut p, "n");
     let rest = p.exp_eof().unwrap();
     assert!(rest.contains("Nothing was flashed."), "{rest}");
     assert!(
-        !rest.contains("Flash release"),
+        !rest.contains(DOWNLOAD),
         "the question was drawn again: {rest}"
     );
 }

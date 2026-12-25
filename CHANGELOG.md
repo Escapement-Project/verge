@@ -13,6 +13,10 @@ compatibility.
   awake, how often the board wakes and what each pin did. `--battery 220mAh` adds how long that
   lasts, and `--max-mean 250uA` ends with exit status 4 if the average is over it.
 - `verge energy record` ends with the same figures.
+- `verge batch --record list.csv` writes a list of the finished probes for a spreadsheet. In
+  verge-gui, "Save list…" on the Batch page does the same.
+- Before Verge replaces NXP's firmware, `verge` and verge-gui say so, how to go back, and that the
+  serial number changes.
 
 ### Changed
 
@@ -30,11 +34,21 @@ compatibility.
 - In verge-gui the figures come before calibration and the pins, and the list of recordings is under
   the graph. Start recording starts at the first press. What it does to the probe is written below
   it.
+- `verge update` asks once, before it downloads anything. It asked again before the flash.
+- `verge batch` counts each probe once. It ends with status 1 and names the probes if any was skipped,
+  failed or still has its jumper to come off. The record names the image that was flashed.
+- verge-gui's button says "Install Verge v0.3.0" over NXP's firmware, and "Go back to v0.3.0" on a
+  probe with a newer build. A batch says "Up to date" for a probe that already runs the image.
 - When a flash fails, `verge` starts with how to flash the probe again. `verge list` names the
   command for a probe in ISP mode.
 
 ### Fixed
 
+- A batch that tells you to fit the ISP jumper takes that probe when you plug it in again, tells you
+  when to take the jumper off, and counts it once it runs the new firmware. It used to refuse it.
+- A program for your own board is refused in plain words, with what to load it with. It was refused
+  with addresses.
+- After a flash with the jumper fitted, verge-gui gives the same steps as before it.
 - Files saved or exported from verge-gui always have their ending. On Linux a recording saved without
   one couldn't be opened again. The dialogs suggest a name, with the selection's times in it.
 - Exporting over a file you chose to replace works. It said the file existed.

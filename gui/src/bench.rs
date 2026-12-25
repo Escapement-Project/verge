@@ -86,8 +86,20 @@ impl FileAction {
     }
 }
 
-/// `file` with `ending`, added to its name unless it is there. Not every system's dialog adds it,
-/// and Open lists no recording without it.
+/// Where to write what the user named `chosen` in a dialog: with `ending`, added unless it is there.
+/// Not every system's dialog adds it, and Open lists no recording without it. The dialog asked
+/// before it gave a file that exists, but not about one it didn't know of.
+pub(crate) fn destination(chosen: PathBuf, ending: &str) -> Result<PathBuf, String> {
+    let file = ended(chosen.clone(), ending);
+    if file != chosen && file.exists() {
+        return Err(format!(
+            "{} exists already. Save under another name, or pick that file to replace it.",
+            file.display()
+        ));
+    }
+    Ok(file)
+}
+
 fn ended(file: PathBuf, ending: &str) -> PathBuf {
     if file
         .extension()
@@ -867,18 +879,17 @@ impl Bench {
     /// Does `action` with the file the user chose for it.
     fn chosen(&mut self, action: FileAction, file: PathBuf) {
         let saved = |file: &Path| FileResult::Done(format!("Saved {}", file.display()));
-        let named = file.clone();
-        let file = action
+        let file = match action
             .ending()
-            .map_or(file, |ending| ended(named.clone(), ending));
-        // The dialog asked before it gave a file that exists, but it didn't know of this one.
-        if file != named && file.exists() {
-            self.file_failed(format!(
-                "{} exists already. Save under another name, or pick that file to replace it.",
-                file.display()
-            ));
-            return;
-        }
+            .map(|ending| destination(file.clone(), ending))
+        {
+            None => file,
+            Some(Ok(file)) => file,
+            Some(Err(taken)) => {
+                self.file_failed(taken);
+                return;
+            }
+        };
         match action {
             FileAction::Open => self.open(file),
             FileAction::Save(from) => self.work(move || {

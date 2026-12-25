@@ -1133,13 +1133,22 @@ fn update_unit<B: Bus, H: Http>(
             );
         }
     }
-    let loaded = load(
-        &args.source,
-        github,
-        Some(unit),
-        args.force,
-        download_question(args.yes),
-    )?;
+    let replaces = source::replaces_nxps(unit, "run `verge update --stock`");
+    let onto = format!("onto {}", unit.serial().unwrap_or("the probe"));
+    // One question, before the download, unless the next one has more to say about the image.
+    let asks_once = path != Path::FlashNow && unknown.is_none();
+    let mut asked = false;
+    let loaded = load(&args.source, github, Some(unit), args.force, |what| {
+        if !asks_once {
+            return download_question(args.yes)(what);
+        }
+        asked = true;
+        confirm(
+            replaces.as_slice(),
+            &format!("Download {what}, and flash it {onto}?"),
+            args.yes,
+        )
+    })?;
     if cancel.is_cancelled() {
         return Err(UpdateError::Stopped.into());
     }
@@ -1147,12 +1156,10 @@ fn update_unit<B: Bus, H: Http>(
     log_image(image);
     let question = match path {
         Path::FlashNow => format!("Flash {name} onto the probe in ISP mode?"),
-        _ => format!(
-            "Flash {name} onto {} without the jumper?",
-            unit.serial().unwrap_or("the probe")
-        ),
+        _ => format!("Flash {name} {onto}?"),
     };
     let mut lead = Vec::new();
+    lead.extend(replaces.clone().filter(|_| !loaded.version.is_stock()));
     if path == Path::FlashNow {
         lead.push(ISP_IDENTITY_WARNING.to_owned());
         if args.yes {
@@ -1169,6 +1176,7 @@ fn update_unit<B: Bus, H: Http>(
     }
     match unknown {
         Some(_) => confirm_at_terminal(&lead, &question)?,
+        None if asked => {}
         None => confirm(&lead, &question, args.yes)?,
     }
     let mut bars = Bars::new("update");

@@ -201,8 +201,8 @@ fn the_bench_is_listed_with_the_release_to_install() {
 #[test]
 fn an_update_is_confirmed_runs_and_reports_the_unit_back() {
     let mut h = harness(sim_app(SimBus::scenario("stock").unwrap(), vec![]));
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     // Nothing runs until the user confirms.
     h.get_by_label_contains(DOWNLOAD);
     h.get_by_label_contains(" KiB), and flash it onto QK7RM2VTX8D41 at 1-1?");
@@ -227,7 +227,7 @@ fn the_updated_unit_stays_selected_when_it_returns() {
         .click();
     h.step();
     h.step();
-    press(&mut h, "Install v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     press(&mut h, "Confirm");
     until(&mut h, "Done");
     press(&mut h, "Back");
@@ -237,8 +237,8 @@ fn the_updated_unit_stays_selected_when_it_returns() {
 #[test]
 fn confirming_a_unit_already_in_isp_mode_says_it_may_not_be_an_mculink() {
     let mut h = harness(sim_app(SimBus::scenario("isp").unwrap(), vec![]));
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     h.get_by_label_contains(&format!(
         "In ISP mode an MCU-Link looks like any other LPC55S69 board. A release says which boards it is built for only once it is downloaded. {DOWNLOAD}"
     ));
@@ -256,10 +256,10 @@ fn confirming_a_unit_already_in_isp_mode_says_it_may_not_be_an_mculink() {
 #[test]
 fn daplink_rs_is_named_and_updates_without_the_jumper() {
     let mut h = harness(sim_app(SimBus::scenario("daplink-rs").unwrap(), vec![]));
-    until(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
     h.get_by_label("daplink-rs");
     h.get_by_label("Updates without the jumper");
-    press(&mut h, "Install v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     press(&mut h, "Confirm");
     until(&mut h, "Done");
     h.get_by_label_contains("runs Verge, build v0.3.0");
@@ -324,7 +324,55 @@ fn a_unit_on_the_release_needs_install_anyway() {
     h.get_by_role(Role::CheckBox).click();
     h.step();
     h.step();
-    h.get_by_label("Update to v0.3.0");
+    h.get_by_label("Install v0.3.0 again");
+}
+
+/// A build newer than the release is not "updated" to it.
+#[test]
+fn a_newer_probe_goes_back_to_the_release() {
+    let bus = SimBus::default();
+    bus.add_ours("v0.4.0");
+    let mut h = harness(sim_app(bus, vec![]));
+    until(&mut h, "Nothing to update");
+    h.get_by_role(Role::CheckBox).click();
+    h.step();
+    h.step();
+    h.get_by_label("Go back to v0.3.0");
+}
+
+/// Before NXP's firmware is replaced, the question says how it comes back and what changes. An
+/// update from one build of Verge to the next replaces nothing of NXP's.
+#[test]
+fn the_first_install_says_what_it_replaces() {
+    const REPLACES: &str = "This replaces NXP's firmware on the probe. To go back,";
+    let mut h = harness(sim_app(SimBus::scenario("stock").unwrap(), vec![]));
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
+    h.get_by_label_contains(REPLACES);
+    let mut h = harness(sim_app(SimBus::scenario("ours").unwrap(), vec![]));
+    until(&mut h, "Update to v0.3.0");
+    press(&mut h, "Update to v0.3.0");
+    assert!(h.query_by_label_contains(REPLACES).is_none());
+}
+
+/// A program for the user's own board is no firmware for the probe. The window says so once, and
+/// where the program goes instead.
+#[test]
+fn a_program_for_another_chip_is_sent_to_a_debugger() {
+    let dir = record_dir("other-chip");
+    let program = dir.join("blink.s19");
+    // Eight bytes at 0x08000000.
+    std::fs::write(&program, "S30D08000000004000200100000881\n").unwrap();
+    let mut h = harness(sim_app(SimBus::scenario("ours").unwrap(), vec![]));
+    until(&mut h, "Update to v0.3.0");
+    press(&mut h, "File");
+    let ctx = h.ctx.clone();
+    h.state_mut().hold_picker(&ctx, move || Some(program));
+    until(&mut h, "Not a probe's firmware");
+    let why = "is a program for another chip: it starts at 0x08000000";
+    assert_eq!(h.query_all_by_label_contains(why).count(), 1);
+    h.get_by_label_contains("use a debugger, such as probe-rs");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A window whose backend the test drives by hand, showing the one unit of `scenario`.
@@ -552,7 +600,7 @@ fn pictures() {
     h.step();
     shoot(&mut h, "02-stock-selected");
     let mut d = rendered(sim_app(SimBus::scenario("daplink-rs").unwrap(), vec![]));
-    until(&mut d, "Install v0.3.0");
+    until(&mut d, "Install Verge v0.3.0");
     shoot(&mut d, "02b-daplink-rs-selected");
     // The interaction layer: the pointer on one choice, the focus on the chosen one.
     d.get_by_label(STOCK).hover();
@@ -563,7 +611,7 @@ fn pictures() {
     d.get_by_label("Verge's icon").scroll_to_me();
     d.run_steps(20);
     shoot(&mut d, "02e-licences-icon");
-    press(&mut h, "Install v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     shoot(&mut h, "03-confirm");
 
     // Working, held mid-write by a hand-driven backend.
@@ -621,8 +669,8 @@ fn pictures() {
     shoot(&mut h, "05-close-held");
 
     let mut h = rendered(sim_app(SimBus::scenario("stock").unwrap(), vec![]));
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     press(&mut h, "Confirm");
     until(&mut h, "Done");
     shoot(&mut h, "06-done");
@@ -1263,8 +1311,8 @@ fn pictures_of_the_fix_round(
         ),
         size,
     );
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     press(&mut h, "Confirm");
     until(&mut h, "Failed");
     shoot(&mut h, "46a-failed-write");
@@ -1272,8 +1320,8 @@ fn pictures_of_the_fix_round(
         window_on(SimBus::scenario("pro").unwrap(), work("pro"), false),
         size,
     );
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     press(&mut h, "Confirm");
     until(&mut h, "Failed");
     shoot(&mut h, "46b-failed-nothing-flashed");
@@ -2089,8 +2137,8 @@ fn the_file_dialogs_answer_is_taken() {
 fn ours_goes_on_a_pro_only_where_its_image_declares_it() {
     let bus = SimBus::scenario("pro").unwrap();
     let mut h = harness(sim_app(bus.clone(), vec![]));
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     press(&mut h, "Confirm");
     until(&mut h, "Failed");
     h.get_by_label_contains(
@@ -2131,8 +2179,8 @@ fn ours_goes_on_a_pro_only_where_its_image_declares_it() {
 #[test]
 fn a_unit_that_names_no_board_is_asked_about() {
     let mut h = harness(sim_app(SimBus::scenario("unnamed-board").unwrap(), vec![]));
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     h.get_by_label_contains(&format!(
         "This probe's firmware does not say which board it is, so nothing can check that the image is built for it. A release says which boards it is built for only once it is downloaded. {DOWNLOAD}"
     ));
@@ -2371,7 +2419,7 @@ fn the_jumper_advice_names_the_board_and_the_image() {
 #[test]
 fn the_question_names_the_boards_a_file_is_built_for() {
     let mut h = harness(sim_app(SimBus::scenario("isp").unwrap(), vec![]));
-    until(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
     let dir = record_dir("question-file");
     let pro = dir.join("pro.s19");
     std::fs::write(
@@ -2448,7 +2496,7 @@ fn the_worker_refuses_an_undatable_batch_before_loading() {
 #[test]
 fn the_question_names_the_boards_of_the_file_it_flashes() {
     let mut h = harness(sim_app(SimBus::scenario("isp").unwrap(), vec![]));
-    until(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
     let dir = record_dir("question-two-files");
     let pro = dir.join("pro.s19");
     let plain = dir.join("plain.s19");
@@ -2557,7 +2605,7 @@ fn a_release_in_the_cache_is_not_asked_about_again() {
         .click();
     h.step();
     h.step();
-    press(&mut h, "Install v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     h.get_by_label_contains(DOWNLOAD);
     press(&mut h, "Confirm");
     until(&mut h, "Done");
@@ -2601,8 +2649,8 @@ fn a_cached_copy_that_fails_is_downloaded_again_only_when_asked() {
     std::fs::write(&image, bytes).unwrap();
 
     let mut h = harness(app);
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     h.get_by_label_contains("Flash release v0.3.0 onto QK7RM2VTX8D41 at 1-1?");
     press(&mut h, "Confirm");
     until(&mut h, "Failed");
@@ -2611,8 +2659,8 @@ fn a_cached_copy_that_fails_is_downloaded_again_only_when_asked() {
     assert_eq!(downloads(&http), 3);
     press(&mut h, "Back");
 
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     h.get_by_label_contains(DOWNLOAD);
     press(&mut h, "Confirm");
     until(&mut h, "Done");
@@ -2628,8 +2676,8 @@ fn a_release_gone_from_the_cache_since_the_question_is_not_downloaded() {
     let (app, http) = cached_app("stock", &cache);
     keep(&http, &cache);
     let mut h = harness(app);
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     h.get_by_label_contains("Flash release v0.3.0 onto QK7RM2VTX8D41 at 1-1?");
     std::fs::remove_dir_all(cache.root()).unwrap();
     h.run_steps(2);
@@ -2765,17 +2813,17 @@ fn republished_app(name: &str) -> (VergeApp, Arc<std::sync::atomic::AtomicBool>,
 fn a_release_published_again_is_asked_about_after_try_again() {
     let (app, switched, cache) = republished_app("republished");
     let mut h = harness(app);
-    until(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
     switched.store(true, std::sync::atomic::Ordering::SeqCst);
-    press(&mut h, "Install v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     h.get_by_label_contains("Flash release v0.3.0 onto QK7RM2VTX8D41 at 1-1?");
     press(&mut h, "Confirm");
     until(&mut h, "Failed");
     h.get_by_label_contains("would have to be downloaded, and that was not asked");
     h.get_by_label_contains("Try again: the question then asks to download the release.");
     press(&mut h, "Back");
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     h.get_by_label_contains(DOWNLOAD);
     press(&mut h, "Confirm");
     until(&mut h, "Done");
@@ -2788,7 +2836,7 @@ fn a_release_published_again_is_asked_about_after_try_again() {
 fn a_batch_of_a_release_published_again_is_asked_about_after_try_again() {
     let (app, switched, cache) = republished_app("republished-batch");
     let mut h = harness(app);
-    until(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
     switched.store(true, std::sync::atomic::Ordering::SeqCst);
     press(&mut h, "Batch");
     press(&mut h, "Arm batch");
@@ -2839,8 +2887,8 @@ fn a_kept_copy_that_cannot_be_read_is_asked_about() {
     let image = cache.path(&repo(), "v0.3.0", &release.image.name);
     unreadable(&image);
     let mut h = harness(app);
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     h.get_by_label_contains(DOWNLOAD);
     std::fs::remove_dir_all(cache.root()).unwrap();
 }
@@ -2890,8 +2938,8 @@ fn a_failed_copy_that_cannot_be_deleted_is_left_to_the_user() {
         return;
     }
     let mut h = harness(app);
-    until(&mut h, "Install v0.3.0");
-    press(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
+    press(&mut h, "Install Verge v0.3.0");
     press(&mut h, "Confirm");
     until(&mut h, "Failed");
     chmod(&dir, 0o755);
@@ -3723,7 +3771,7 @@ fn a_unit_in_isp_mode_is_reset_out_of_it() {
             Outcome::JumperStillFitted,
         ))));
     until(&mut h, "Reset out of ISP mode");
-    h.get_by_label_contains("take it off, then reset it out of ISP mode");
+    h.get_by_label_contains("unplug the probe, take the jumper off and plug it back in");
     press(&mut h, "Reset out of ISP mode");
     assert_eq!(
         backend.lock().unwrap().sent.last().unwrap(),
@@ -3899,7 +3947,7 @@ fn bench_shows_the_rate_of_a_capture_started_elsewhere() {
 #[test]
 fn bench_refuses_a_unit_not_running_verge_once() {
     let mut h = harness(sim_app(SimBus::scenario("stock").unwrap(), vec![]));
-    until(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
     press(&mut h, "Bench");
     h.step();
     let refusal = format!("QK7RM2VTX8D41 runs {STOCK} V3.172, not Verge. Bench needs Verge.");
@@ -3907,10 +3955,10 @@ fn bench_refuses_a_unit_not_running_verge_once() {
     assert!(h.query_by_label_contains("energy measurement").is_none());
     assert!(h.query_by_label_contains("DIO pins").is_none());
     press(&mut h, "Update under Probes");
-    until(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
 
     let mut h = harness(sim_app(SimBus::scenario("isp").unwrap(), vec![]));
-    until(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
     press(&mut h, "Bench");
     h.step();
     h.get_by_label(
@@ -4498,7 +4546,7 @@ fn the_question_says_what_a_file_is_for_as_the_command_line_does() {
     .unwrap();
     let anyway = "Flash anyway: this is another firmware for the probe itself";
     let mut h = harness(sim_app(SimBus::scenario("isp").unwrap(), vec![]));
-    until(&mut h, "Install v0.3.0");
+    until(&mut h, "Install Verge v0.3.0");
     drop_file(&mut h, &nxp);
     until(&mut h, "Flash MCU-LINK_CMSIS-DAP_V3_172.s19");
     assert!(h.query_by_label(anyway).is_none());

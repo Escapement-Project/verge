@@ -19,6 +19,7 @@ use escapement_verge_probe::release::{Download, Release, Repo};
 use escapement_verge_probe::source::{self, ImageVersion, LoadError, Source};
 use escapement_verge_probe::stock::{self, StockImage};
 use escapement_verge_probe::update::{self, Outcome};
+use escapement_verge_probe::version::Relation;
 use escapement_verge_probe::{Path, Unit, offer};
 
 use crate::glyph::{self, Glyph};
@@ -941,10 +942,11 @@ impl VergeApp {
                 Some(Err(error)) => blocked("No release", error.clone()),
                 Some(Ok(release)) => match source::check_release(Some(unit), release, self.force) {
                     Ok(()) => Action::Ready {
-                        label: if unit.build().is_some() {
-                            format!("Update to {}", release.tag)
-                        } else {
-                            format!("Install {}", release.tag)
+                        label: match unit.build().map(|build| build.compare(&release.tag)) {
+                            None => format!("Install Verge {}", release.tag),
+                            Some(Relation::Ahead) => format!("Go back to {}", release.tag),
+                            Some(Relation::UpToDate) => format!("Install {} again", release.tag),
+                            Some(_) => format!("Update to {}", release.tag),
                         },
                         fill: Fill::lume(face),
                         source: Source::Release(Some(release.tag.clone())),
@@ -973,7 +975,10 @@ impl VergeApp {
             },
             Choice::File => match &self.picked {
                 None => blocked("Pick a file", "Pick an ELF or S-record, or drop one on the window.".into()),
-                Some(Picked { image: Err(error), .. }) => blocked("Not an image", error.clone()),
+                // The line under the choice says why.
+                Some(Picked { image: Err(_), .. }) => {
+                    blocked("Not a probe's firmware", String::new())
+                }
                 Some(Picked { path, version, .. })
                     if let Err(error) = source::check_file(path, version, self.force) =>
                 {
@@ -1756,6 +1761,16 @@ impl VergeApp {
             if let Some(unknown) = unknown {
                 question = format!("{unknown} {question}");
             }
+            let stock = match &source {
+                Source::Stock(_) => true,
+                Source::Release(_) => false,
+                Source::File(_) => self.picked.as_ref().is_some_and(|p| p.version.is_stock()),
+            };
+            if let Some(replaces) =
+                source::replaces_nxps(&unit, "pick NXP's firmware on this page").filter(|_| !stock)
+            {
+                question = format!("{replaces} {question}");
+            }
             edged(ui, Status::Attention, &question);
             ui.add_space(space::S);
             let fill = match &action {
@@ -1972,19 +1987,17 @@ impl VergeApp {
                     Some(Ok(release)) => {
                         let standing = unit.and_then(Unit::build).map(|build| {
                             match build.compare(&release.tag) {
-                                escapement_verge_probe::version::Relation::UpToDate => {
-                                    "runs this release".to_owned()
-                                }
-                                escapement_verge_probe::version::Relation::OtherVariant => {
+                                Relation::UpToDate => "runs this release".to_owned(),
+                                Relation::OtherVariant => {
                                     format!("runs this release built as {build}")
                                 }
-                                escapement_verge_probe::version::Relation::Behind => {
+                                Relation::Behind => {
                                     format!("runs {build}, older")
                                 }
-                                escapement_verge_probe::version::Relation::Ahead => {
+                                Relation::Ahead => {
                                     format!("runs {build}, newer than this release")
                                 }
-                                escapement_verge_probe::version::Relation::Unknown => {
+                                Relation::Unknown => {
                                     format!("runs {build}, which carries no version to compare")
                                 }
                             }
@@ -2043,7 +2056,7 @@ impl VergeApp {
         }
         let release_refused = self.choice == Choice::Release
             && matches!((&self.release, unit.and_then(Unit::build)), (Some(Ok(release)), Some(build))
-                if matches!(build.compare(&release.tag), escapement_verge_probe::version::Relation::UpToDate | escapement_verge_probe::version::Relation::Ahead));
+                if matches!(build.compare(&release.tag), Relation::UpToDate | Relation::Ahead));
         let foreign = self.choice == Choice::File
             && matches!(
                 &self.picked,
@@ -2248,7 +2261,7 @@ impl VergeApp {
             ),
             Ok(Done::Back(Outcome::JumperStillFitted)) => (
                 "Flashed",
-                "Its ISP jumper is still fitted: take it off, then reset it out of ISP mode",
+                "Its ISP jumper is still fitted: unplug the probe, take the jumper off and plug it back in",
                 glyph::ATTENTION,
                 Fill::status(Status::Attention, face),
             ),

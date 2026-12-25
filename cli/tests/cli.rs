@@ -491,11 +491,17 @@ fn a_jumper_free_update_does_not_carry_the_isp_warning() {
 }
 
 /// A release is downloaded only after a question naming the repository, the tag and the size,
-/// which `--yes` answers; without either, nothing is downloaded. Then the install's own question.
+/// which `--yes` answers; without either, nothing is downloaded.
 #[test]
 fn a_release_is_downloaded_only_when_agreed() {
-    for command in [&["update"][..], &["isp", "flash"]] {
-        let scenario = if command[0] == "isp" { "isp" } else { "stock" };
+    for (scenario, command, question) in [
+        (
+            "stock",
+            &["update"][..],
+            " KiB), and flash it onto QK7RM2VTX8D41? Pass --yes",
+        ),
+        ("isp", &["isp", "flash"], " KiB)? Pass --yes"),
+    ] {
         tool(scenario)
             .args(command)
             .assert()
@@ -503,7 +509,7 @@ fn a_release_is_downloaded_only_when_agreed() {
             .stderr(predicate::str::contains(
                 "Download release v0.3.0 of Escapement-Project/mculink-verge from GitHub (",
             ))
-            .stderr(predicate::str::contains(" KiB)? Pass --yes"))
+            .stderr(predicate::str::contains(question))
             .stderr(predicate::str::contains("Flash ").not());
     }
     tool("stock")
