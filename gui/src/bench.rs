@@ -2590,7 +2590,7 @@ impl Bench {
         let fitted = matches!(self.state.y, Y::Fit);
         // `Notes::Annotated` keeps what it finds in a graph's first frame, before a live
         // recording's first marker.
-        let notes = if viewer.recording(|r| r.has_markers()) {
+        let notes = if viewer.recording(|r| r.annotated()) {
             Notes::Always
         } else {
             Notes::Never
@@ -3403,6 +3403,17 @@ mod tests {
             ))
             .is_some()
         );
+    }
+
+    /// The lane of markers takes no room over a recording that has none.
+    #[test]
+    fn a_recording_without_markers_has_no_lane_for_them() {
+        let trace = |markers: &[Marker]| {
+            let dir = tempfile::tempdir().unwrap();
+            let h = opened(dir.path(), &messages(1000, 20_000, pulses, false, markers));
+            drawn(&h, "16\u{a0}mA").unwrap().top()
+        };
+        assert!(trace(&[]) < trace(&three_markers()));
     }
 
     /// With a Pro connected, a recording's main figures are in view without scrolling the panel.
