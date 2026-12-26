@@ -2443,8 +2443,9 @@ impl VergeApp {
             tracing::Level::INFO => face.ink,
             _ => face.ink_2,
         };
-        // The bar first: the drawer is laid from the bottom up.
-        let row = ui.spacing().interact_size.y + space::S;
+        // The bar first: the drawer is laid from the bottom up. As tall as its buttons, which would
+        // hang below the window from a shorter one.
+        let row = ui.text_style_height(&Role::Action.style()) + 2.0 * ui.spacing().button_padding.y;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), row),
             egui::Layout::left_to_right(egui::Align::Center),

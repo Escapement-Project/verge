@@ -4313,6 +4313,29 @@ fn the_log_has_times_and_copies_whole() {
     assert_eq!(h.state().1, [text]);
 }
 
+/// The closed log's bar holds its button whole, over the window's bottom edge.
+#[test]
+fn the_log_bar_holds_its_button() {
+    let app = sim_app(SimBus::scenario("bench").unwrap(), vec![]);
+    let mut h = Harness::builder()
+        .with_size(vec2(1080.0, 700.0))
+        .with_context_setup(still)
+        .build_ui_state(
+            |ui, (app, bottom): &mut (VergeApp, f32)| {
+                *bottom = ui.max_rect().bottom();
+                app.show(ui);
+            },
+            (app, 0.0),
+        );
+    h.run_steps(3);
+    let button = h.get_by_label("Show").rect();
+    assert!(
+        button.bottom() <= h.state().1,
+        "{button:?} past {}",
+        h.state().1
+    );
+}
+
 /// A unit row's hover text says what the row leaves out: how the unit updates.
 #[test]
 fn a_unit_rows_hover_says_how_it_updates() {

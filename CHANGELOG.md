@@ -71,6 +71,7 @@ compatibility.
 - Opening a recording in verge-gui while `verge`, or a second window, was still recording it cut the
   recording short, and nothing said so. verge-gui now leaves the file alone and tells you.
 - verge-gui leaves no empty band over the graph of a recording without markers.
+- The log's button in verge-gui is no longer cut off at the window's bottom edge.
 
 ## [0.5.0] - 2026-12-25
 
