@@ -347,7 +347,7 @@ reset of your chip.
 | Turned off by | nothing | a jumper on [J15](https://escapement-project.github.io/verge/docs/pins-and-jumpers/#pro-J15) when the Pro starts |
 
 On the Pro, a change has to turn a whole group round, so `--high 0` alone is refused while DIO1 and
-DIO2 are inputs. We haven't tried J19's pins on hardware yet.
+DIO2 are inputs.
 
 ## `dio record`
 
