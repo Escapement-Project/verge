@@ -596,6 +596,97 @@ fn a_probe_shows_its_serial_ports() {
     assert!(h.query_by_label_contains("Serial port").is_none());
 }
 
+/// The analog input gets its figures in a recording started with its switch on, and in no other.
+#[test]
+fn a_recording_shows_the_analog_input_it_was_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(window_on(
+        SimBus::scenario("ours-pro").unwrap().paced(1.0),
+        dir.path().to_owned(),
+        false,
+    ));
+    until(&mut h, "Bench");
+    press(&mut h, "Bench");
+    until(&mut h, "Turn on");
+    press(&mut h, "Turn on");
+    until(&mut h, "Turn off");
+    press(&mut h, "Start recording");
+    until(&mut h, "Unmeasured");
+    assert!(h.query_by_label("Analog mean").is_none());
+    press(&mut h, "Stop recording");
+    until(&mut h, "Start recording");
+    press(&mut h, "Analog input");
+    until_contains(&mut h, "J19 pin 12");
+    press(&mut h, "Start recording");
+    until(&mut h, "Analog mean");
+    press(&mut h, "Stop recording");
+    until(&mut h, "Start recording");
+}
+
+/// A Pro whose firmware can't read the input shows the switch, and pressing it does nothing.
+#[test]
+fn the_analog_input_waits_for_firmware_that_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(window_on(
+        SimBus::scenario("ours-pro-no-analog").unwrap(),
+        dir.path().to_owned(),
+        false,
+    ));
+    until(&mut h, "Bench");
+    press(&mut h, "Bench");
+    until(&mut h, "Start recording");
+    press(&mut h, "Analog input");
+    h.run_steps(5);
+    assert!(h.query_by_label_contains("J19 pin 12").is_none());
+}
+
+/// `VERGE_GUI_SHOTS=<dir> cargo test -p escapement-verge-gui analog_pictures -- --ignored`
+#[test]
+#[ignore = "renders with wgpu into $VERGE_GUI_SHOTS"]
+fn analog_pictures() {
+    let dir = PathBuf::from(std::env::var("VERGE_GUI_SHOTS").expect("VERGE_GUI_SHOTS"));
+    let shoot = |h: &mut Harness<'_, VergeApp>, name: &str| {
+        for (theme, face) in [(egui::Theme::Dark, "night"), (egui::Theme::Light, "day")] {
+            h.ctx.set_theme(theme);
+            h.step();
+            let image = h.render().expect("wgpu renders the window");
+            image.save(dir.join(format!("{name}-{face}.png"))).unwrap();
+        }
+    };
+    for (size, name) in [
+        (vec2(1080.0, 700.0), "50-analog"),
+        (vec2(860.0, 640.0), "51-analog-small"),
+        (vec2(1600.0, 1000.0), "52-analog-large"),
+    ] {
+        let work = dir.join("work").join(name);
+        std::fs::create_dir_all(&work).unwrap();
+        let bus = SimBus::scenario("ours-pro").unwrap().paced(1.0);
+        let mut h = rendered_at(window_on(bus, work, true), size);
+        until(&mut h, "Bench");
+        press(&mut h, "Bench");
+        until(&mut h, "Turn on");
+        press(&mut h, "Turn on");
+        until(&mut h, "Turn off");
+        press(&mut h, "Analog input");
+        h.run_steps(5);
+        shoot(&mut h, &format!("{name}-a-switch"));
+        press(&mut h, "Start recording");
+        until(&mut h, "Stop recording");
+        for _ in 0..300 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        shoot(&mut h, &format!("{name}-b-recording"));
+        press(&mut h, "Stop recording");
+        until(&mut h, "Start recording");
+        press(&mut h, "All");
+        h.run_steps(60);
+        h.get_by_label("Analog peak").scroll_to_me();
+        h.run_steps(20);
+        shoot(&mut h, &format!("{name}-c-whole"));
+    }
+}
+
 /// `VERGE_GUI_SHOTS=<dir> cargo test -p escapement-verge-gui pictures -- --ignored`
 #[test]
 #[ignore = "renders with wgpu into $VERGE_GUI_SHOTS"]

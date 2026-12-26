@@ -1206,6 +1206,7 @@ mod tests {
         worker.send(Request::Bench(Command::Start {
             rate: 1000,
             ranges: Default::default(),
+            analog: false,
             path: dir.path().join("busy.tickwave"),
         }));
         next(&mut worker, |event| match event {

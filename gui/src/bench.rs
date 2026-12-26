@@ -17,7 +17,7 @@ use escapement_tickwave_egui::view::{
     Answer, ChannelStatistics, MarkerCursor, Recording, Statistics,
 };
 use escapement_tickwave_egui::{
-    Extras, Flag, Graph, Notes, Palette, Shown, Strip, ViewState, Viewer, Window, Y,
+    Extras, Flag, Graph, Notes, Palette, Shown, Strip, TraceState, ViewState, Viewer, Window, Y,
 };
 use escapement_verge_probe::detect::{Jumpered, State};
 use escapement_verge_probe::tickwave::wakeups::WakeUps;
@@ -138,6 +138,8 @@ struct Channels {
     p: Option<usize>,
     low: Option<usize>,
     under: Option<usize>,
+    /// The analog input, in a recording that has it.
+    analog: Option<usize>,
     lanes: Vec<usize>,
     /// Each lane's pin, in the same order.
     pins: Vec<String>,
@@ -162,6 +164,7 @@ impl Channels {
             p: r.channel("P"),
             low: r.channel("low_range"),
             under: r.channel("under_range"),
+            analog: r.channel("AIN"),
             lanes: (0..4)
                 .filter_map(|k| r.channel(&format!("DIO{k}")))
                 .collect(),
@@ -424,6 +427,8 @@ pub struct Bench {
     rate: u32,
     /// The current ranges for a capture the panel starts.
     ranges: EnergyRanges,
+    /// Whether a capture the panel starts reads the analog input.
+    analog: bool,
     path: Option<PathBuf>,
     /// A recording to open on the next frame, which has the context a view needs.
     to_open: Option<PathBuf>,
@@ -435,6 +440,8 @@ pub struct Bench {
     channels: Option<Channels>,
     live: Option<Live>,
     state: ViewState,
+    /// The analog input's value scale while Fit Y is off. `state` has the chosen quantity's.
+    analog_y: Y,
     quantity: Quantity,
     marker_after: Option<MarkerCursor>,
     marker_selected: Option<MarkerCursor>,
@@ -496,6 +503,7 @@ impl Bench {
             connection: None,
             rate: 25_000,
             ranges: EnergyRanges::Auto,
+            analog: false,
             path: None,
             to_open: None,
             directory,
@@ -504,6 +512,7 @@ impl Bench {
             channels: None,
             live: None,
             state: following(0),
+            analog_y: Y::Fit,
             quantity: Quantity::Current,
             marker_after: None,
             marker_selected: None,
@@ -863,6 +872,7 @@ impl Bench {
             Command::Start {
                 rate: self.rate,
                 ranges: self.ranges,
+                analog: self.analog && self.status.as_ref().is_some_and(|s| s.analog_input),
                 path,
             }
         }));
@@ -1719,6 +1729,16 @@ impl Bench {
                             self.ranges = ranges;
                         }
                     }
+                    let on = self.analog && status.analog_input;
+                    if ui
+                        .add_enabled(status.analog_input, choice_button(face, "Analog input", on))
+                        .on_disabled_hover_text(
+                            "The probe's firmware can't record its analog input. Update it first.",
+                        )
+                        .clicked()
+                    {
+                        self.analog = !on;
+                    }
                 });
                 ui.add(
                     egui::Label::new(
@@ -1739,6 +1759,18 @@ impl Bench {
                     )
                     .wrap(),
                 );
+                if self.analog && status.analog_input {
+                    ui.add(
+                        egui::Label::new(
+                            text(
+                                Role::Body,
+                                "Also records the voltage on J19 pin 12, from 0 to 3.3 V.",
+                            )
+                            .color(face.ink_2),
+                        )
+                        .wrap(),
+                    );
+                }
             }
             let words = if status.capturing {
                 "Record running capture"
@@ -1879,7 +1911,8 @@ impl Bench {
                     }
                     return;
                 }
-                for (name, value) in READINGS {
+                let analog = channels.analog.map(|_| ANALOG).into_iter().flatten();
+                for (name, value) in READINGS.into_iter().chain(analog) {
                     label(ui, &sentence_case(name));
                     for column in &columns {
                         let words = column.map_or_else(
@@ -2595,12 +2628,27 @@ impl Bench {
         } else {
             Notes::Never
         };
+        // Several traces each bring their own scale, so the first one's is lent from the view's.
+        let mut rows = Vec::new();
+        if let Some((trace, analog)) = trace.zip(channels.analog) {
+            rows.push(TraceState {
+                channel: trace,
+                y: self.state.y,
+            });
+            rows.push(TraceState {
+                channel: analog,
+                y: if fitted { Y::Fit } else { self.analog_y },
+            });
+        }
         let graph = match trace {
-            Some(trace) => Graph::new(&viewer, &mut self.state, &palette, trace)
-                .flags(under_range.as_slice())
-                .include_zero(true),
+            Some(_) if !rows.is_empty() => {
+                Graph::traces(&viewer, &mut self.state, &palette, &mut rows)
+            }
+            Some(trace) => Graph::new(&viewer, &mut self.state, &palette, trace),
             None => Graph::lanes_only(&viewer, &mut self.state, &palette),
         }
+        .flags(under_range.as_slice())
+        .include_zero(true)
         .lanes(&lanes)
         .extras(extras)
         .notes(notes)
@@ -2618,6 +2666,10 @@ impl Bench {
         let height = (room - strip).max(least).max(160.0);
         let response = ui.add(graph.height(height));
         self.shown = Graph::shown(&response);
+        if let [trace, analog] = rows[..] {
+            self.state.y = trace.y;
+            self.analog_y = analog.y;
+        }
         // The graph zooms in on a marker clicked in its lane. Here it centres, as in the list.
         if let Some(clicked) = self.shown.as_ref().and_then(|s| s.clicked_note.clone())
             && let Some(cursor) = clicked.cursor
@@ -3000,6 +3052,7 @@ struct Reading<'a> {
     current: Option<&'a ChannelStatistics>,
     voltage: Option<&'a ChannelStatistics>,
     power: Option<&'a ChannelStatistics>,
+    analog: Option<&'a ChannelStatistics>,
 }
 impl<'a> Reading<'a> {
     fn new(statistics: &'a Statistics, channels: &Channels) -> Self {
@@ -3011,6 +3064,7 @@ impl<'a> Reading<'a> {
             current: of(channels.i),
             voltage: of(channels.v),
             power: of(channels.p),
+            analog: of(channels.analog),
         }
     }
 }
@@ -3042,9 +3096,7 @@ const READINGS: [(&str, Value); 9] = [
             .map_or("…".into(), |a| si(a, "A"))
     }),
     ("voltage", |r| {
-        r.voltage
-            .and_then(ChannelStatistics::mean)
-            .map_or("…".into(), |v| si(v, "V"))
+        volts(r.voltage.and_then(ChannelStatistics::mean))
     }),
     ("power", |r| {
         r.power
@@ -3060,6 +3112,19 @@ const READINGS: [(&str, Value); 9] = [
             .map_or("…".into(), |p| si(p.integral(r.timebase), "J"))
     }),
 ];
+
+/// The rows a recording with the analog input adds.
+const ANALOG: [(&str, Value); 3] = [
+    ("analog min", |r| volts(r.analog.and_then(|a| a.min))),
+    ("analog mean", |r| {
+        volts(r.analog.and_then(ChannelStatistics::mean))
+    }),
+    ("analog peak", |r| volts(r.analog.and_then(|a| a.max))),
+];
+
+fn volts(v: Option<f64>) -> String {
+    v.map_or("…".into(), |v| si(v, "V"))
+}
 
 /// A figure's name, and what gives it.
 type Named<T> = (&'static str, fn(&T) -> String);

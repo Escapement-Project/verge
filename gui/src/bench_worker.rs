@@ -35,6 +35,8 @@ pub enum Command {
     Start {
         rate: u32,
         ranges: EnergyRanges,
+        /// Read the analog input beside each sample. A capture already running keeps what it has.
+        analog: bool,
         path: PathBuf,
     },
     /// Records the DIO pins alone, on a board without energy capture.
@@ -129,6 +131,8 @@ pub struct Status {
     pub target_power: bool,
     /// The unit measures energy, as a Pro does with its energy circuit fitted.
     pub energy: bool,
+    /// The unit's firmware can read its analog input with a capture.
+    pub analog_input: bool,
     /// Which board the unit is, which says where its DIO pins are.
     pub board: Option<BoardKind>,
     pub supply: bool,
@@ -209,6 +213,10 @@ impl<L: escapement_verge_probe::verge_aux::AuxLink> Session<L> {
                 connected: true,
                 target_power,
                 energy,
+                analog_input: energy
+                    && unit
+                        .verge()
+                        .is_some_and(|ours| ours.supports_analog_input()),
                 board: unit.verge().and_then(|ours| ours.board),
                 dio_stream: !energy && unit.verge().is_some_and(|ours| ours.supports_dio_stream()),
                 ..Status::default()
@@ -368,7 +376,12 @@ impl<L: escapement_verge_probe::verge_aux::AuxLink> Session<L> {
                 self.status.confirm_off = false;
                 self.status.supply = self.reader.control().set_target_power(on)?;
             }
-            Command::Start { rate, ranges, path } => {
+            Command::Start {
+                rate,
+                ranges,
+                analog,
+                path,
+            } => {
                 if self.recording() {
                     bail!("a recording is already running");
                 }
@@ -381,7 +394,10 @@ impl<L: escapement_verge_probe::verge_aux::AuxLink> Session<L> {
                 } else {
                     0
                 };
-                let stream = EnergyStream::new(rate).ranges(ranges).dio(pins);
+                let stream = EnergyStream::new(rate)
+                    .ranges(ranges)
+                    .dio(pins)
+                    .analog(analog);
                 self.record_to(path, |reader| reader.start_energy(&stream).map(|_| ()))?;
                 self.calibration_stale |= self.reader.owns_capture();
                 self.status.capturing = true;
@@ -609,6 +625,7 @@ mod tests {
             rate: 1000,
             path: path.clone(),
             ranges: Default::default(),
+            analog: false,
         }));
         assert!(!s.reader.owns_capture());
         for _ in 0..3 {
@@ -634,6 +651,7 @@ mod tests {
                 rate: 1000,
                 path: path.clone(),
                 ranges,
+                analog: false,
             }));
             for _ in 0..3 {
                 s.tick().unwrap();
@@ -655,6 +673,30 @@ mod tests {
             assert_eq!(low == 0, high, "{ranges:?}: {low} of {} low", rows.len());
         }
     }
+    /// The panel's analog switch reaches the capture it starts, which is the only one that holds
+    /// the input's channel.
+    #[test]
+    fn a_start_reads_the_analog_input_if_asked_to() {
+        for analog in [false, true] {
+            let (_bus, mut s) = session("ours-pro-debugger");
+            assert!(s.status().analog_input);
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("capture.tickwave");
+            assert!(s.command(Command::Start {
+                rate: 1000,
+                path: path.clone(),
+                ranges: Default::default(),
+                analog,
+            }));
+            for _ in 0..3 {
+                s.tick().unwrap();
+            }
+            s.close().unwrap();
+            assert_eq!(read::open(&path).channel("AIN").is_some(), analog);
+        }
+        let (_bus, s) = session("ours-pro-no-analog");
+        assert!(s.status().energy && !s.status().analog_input);
+    }
     #[test]
     fn own_capture_stops_and_debugger_does_not_block_aux() {
         let (_bus, mut s) = session("ours-pro-debugger");
@@ -664,6 +706,7 @@ mod tests {
             rate: 100_000,
             path: path.clone(),
             ranges: Default::default(),
+            analog: false,
         }));
         assert!(s.reader.owns_capture());
         for _ in 0..3 {
@@ -743,6 +786,7 @@ mod tests {
             rate: 1000,
             path: dir.path().join("capture.tickwave"),
             ranges: Default::default(),
+            analog: false,
         }));
         for _ in 0..2 {
             s.tick().unwrap();
@@ -815,6 +859,7 @@ mod tests {
                 rate: 1000,
                 path: dir.path().join("capture.tickwave"),
                 ranges: Default::default(),
+                analog: false,
             }));
             assert!(s.reader.capture_id().is_none());
             if failure {
@@ -837,6 +882,7 @@ mod tests {
             rate: 1000,
             path: dir.path().join("capture.tickwave"),
             ranges: Default::default(),
+            analog: false,
         }));
         assert!(s.reader.capture_id().is_none());
         s.fail(anyhow::anyhow!("disk failure before first tick"));
@@ -878,6 +924,7 @@ mod tests {
             rate: 0,
             path: path.clone(),
             ranges: Default::default(),
+            analog: false,
         }));
         assert!(s.status().error.is_some());
         assert!(!s.recording());
@@ -976,6 +1023,7 @@ mod hardware {
                 rate,
                 path: path.clone(),
                 ranges: Default::default(),
+                analog: false,
             }));
             assert!(session.status().error.is_none(), "{:?}", session.status());
             let mut sent = 0;
@@ -1133,6 +1181,7 @@ mod hardware {
                 rate,
                 path: path.clone(),
                 ranges: Default::default(),
+                analog: false,
             }));
             until(&mut h, |r| r.bench.recording());
             if rate == 1000 {
@@ -1297,6 +1346,7 @@ mod dio_tests {
             rate: 1000,
             path: path.clone(),
             ranges: Default::default(),
+            analog: false,
         }));
         for _ in 0..5 {
             session.tick().unwrap();
@@ -1390,6 +1440,7 @@ mod dio_tests {
                 rate: 1000,
                 path: path.clone(),
                 ranges: Default::default(),
+                analog: false,
             }));
             let mut saw_high = false;
             let mut saw_low = false;
