@@ -12,6 +12,14 @@ compatibility.
 - `verge batch` takes the small probe and the Pro in one run. `--board mcu-link` or
   `--board mcu-link-pro` takes only one of them. In verge-gui you tick the boards on the Batch page.
 
+### Fixed
+
+- `verge update --serial` leaves the other probes alone, so it can't get in the way of a program using
+  one of them.
+- `verge restart` returns once the probe can be used, so a script can go on with it straight away.
+- When a USB hub doesn't notice that a probe restarted, `verge update` and `verge restart` reset the
+  probe's port to find it. Windows has no such reset.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added

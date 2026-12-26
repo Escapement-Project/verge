@@ -260,10 +260,10 @@ In ISP mode, every board with this chip, the LPC55S69, looks the same over USB. 
 verge restart
 ```
 
-Restarts a probe running Verge, as unplugging it would, and waits for it to come back. The request
-goes to the probe's USB core rather than through CMSIS-DAP, so it works while a debugger holds the
-probe, and when a CMSIS-DAP command never finishes. Everything the probe holds is lost: the DIO pins
-go back to inputs, a Pro's target supply turns off and an energy capture ends.
+Restarts a probe running Verge, as unplugging it would, and waits until you can use it again. The
+request goes to the probe's USB core rather than through CMSIS-DAP, so it works while a debugger
+holds the probe, and when a CMSIS-DAP command never finishes. Everything the probe holds is lost: the
+DIO pins go back to inputs, a Pro's target supply turns off and an energy capture ends.
 
 ## `release`
 
