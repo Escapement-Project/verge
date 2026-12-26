@@ -76,6 +76,7 @@ compatibility.
 - `verge energy latest` and `total` fail if there is no capture to read.
 - Opening a recording in verge-gui while `verge`, or a second window, was still recording it cut the
   recording short, and nothing said so. verge-gui now leaves the file alone and tells you.
+- verge-gui leaves no empty band over the graph of a recording without markers.
 
 ## [0.5.0] - 2026-12-25
 
