@@ -108,9 +108,10 @@ Ctrl-C when the box is empty.
 1-3      EV3E7AC4F5      Verge, build v0.3.0  CURRENT
 ```
 
-It takes the small probe unless you say `--board mcu-link-pro`. Probes with NXP firmware older than
-V3.122 are skipped, because they need [a jumper](help.md#update-with-the-jumper) first. Fit it, plug
-the probe in again, and the batch takes it from there: it says when to take the jumper off.
+It takes the small probe and the Pro. For only one of them, add `--board mcu-link` or
+`--board mcu-link-pro`. Probes with NXP firmware older than V3.122 are skipped, because they need
+[a jumper](help.md#update-with-the-jumper) first. Fit it, plug the probe in again, and the batch
+takes it from there: it says when to take the jumper off.
 
 At the end verge counts the probes, and names any that still need something.
 

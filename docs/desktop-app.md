@@ -29,7 +29,7 @@ firmware it holds. Take the ISP jumper off first.
 
 ## Batch
 
-Choose the firmware, the kinds of probe and the board, then arm it and plug probes in. The options
+Choose the firmware, the kinds of probe and the boards, then arm it and plug probes in. The options
 are those of [`verge batch`](command.md#batch). If it can't start, the reason is under the field
 it's about.
 

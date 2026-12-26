@@ -50,7 +50,7 @@ fn a_record_failure_stops_the_worker_before_the_next_unit() {
     worker.send(Request::Batch {
         source: Source::Release(None),
         filter: Filter {
-            board: Board::McuLink,
+            boards: vec![Board::McuLink],
             stock: StockFilter::Any,
             ours: OursFilter::Any,
             bootloaders: false,
@@ -1607,7 +1607,7 @@ fn a_batch_updates_units_as_they_arrive_and_records_each() {
     press(&mut h, "Arm batch");
     h.get_by_label_contains(DOWNLOAD);
     h.get_by_label_contains(
-        " KiB), and flash it onto every standalone MCU-Link running NXP's firmware or Verge older than the image, attached from now on?",
+        " KiB), and flash it onto every standalone MCU-Link and MCU-Link Pro running NXP's firmware or Verge older than the image, attached from now on?",
     );
     h.get_by_label_contains(
         "This replaces NXP's firmware on each probe that runs it, and the probe's serial number changes. To go back, pick NXP's firmware on the Probes page",
@@ -1722,7 +1722,7 @@ fn a_batch_that_takes_units_in_isp_mode_says_it_may_not_be_flashing_an_mculink()
         "In ISP mode an MCU-Link looks like any other LPC55S69 board. {DOWNLOAD}"
     ));
     h.get_by_label_contains(
-        "and flash it onto every standalone MCU-Link running NXP's firmware or Verge older than the image or in ISP mode",
+        "and flash it onto every standalone MCU-Link and MCU-Link Pro running NXP's firmware or Verge older than the image or in ISP mode",
     );
 }
 
@@ -2329,7 +2329,7 @@ fn a_batch_adds_to_an_existing_record_file() {
     worker.send(Request::Batch {
         source: escapement_verge_probe::Source::Release(None),
         filter: Filter {
-            board: Board::McuLink,
+            boards: vec![Board::McuLink],
             stock: StockFilter::Any,
             ours: OursFilter::Older,
             bootloaders: false,
@@ -2426,7 +2426,7 @@ fn a_batch_makes_its_record_files_directory() {
     worker.send(Request::Batch {
         source: escapement_verge_probe::Source::Release(None),
         filter: Filter {
-            board: Board::McuLink,
+            boards: vec![Board::McuLink],
             stock: StockFilter::Any,
             ours: OursFilter::Older,
             bootloaders: false,
@@ -2485,6 +2485,25 @@ fn a_batch_that_cannot_date_ours_cannot_arm() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A batch takes both boards unless one is unticked, and needs one of them.
+#[test]
+fn a_batch_takes_both_boards_unless_one_is_unticked() {
+    let mut h = harness(sim_app(SimBus::scenario("arrivals").unwrap(), vec![]));
+    until(&mut h, "Batch");
+    press(&mut h, "Batch");
+    press(&mut h, "Arm batch");
+    h.get_by_label_contains("onto every standalone MCU-Link and MCU-Link Pro running");
+    press(&mut h, "Back");
+    press(&mut h, "Standalone MCU-Link");
+    press(&mut h, "MCU-Link Pro");
+    until(&mut h, "Cannot arm");
+    assert!(
+        h.query_all_by_label_contains("Tick at least one board for the batch to take.")
+            .next()
+            .is_some()
+    );
+}
+
 /// A release's image says which boards it is for only once it is downloaded, so a batch for the
 /// Pro with a release that does not declare it ends there, unarmed.
 #[test]
@@ -2492,7 +2511,7 @@ fn a_batch_for_the_pro_does_not_arm_with_an_image_not_built_for_it() {
     let mut h = harness(sim_app(SimBus::scenario("arrivals").unwrap(), vec![]));
     until(&mut h, "Batch");
     press(&mut h, "Batch");
-    press(&mut h, "MCU-Link Pro");
+    press(&mut h, "Standalone MCU-Link");
     press(&mut h, "Arm batch");
     h.get_by_label_contains("onto every MCU-Link Pro running");
     press(&mut h, "Confirm");
@@ -2583,7 +2602,7 @@ fn the_worker_refuses_an_undatable_batch_before_loading() {
             "/nonexistent/probe_firmware",
         ))),
         filter: Filter {
-            board: Board::McuLink,
+            boards: vec![Board::McuLink],
             stock: StockFilter::Any,
             ours: OursFilter::Older,
             bootloaders: false,
@@ -3793,7 +3812,7 @@ fn a_batch_paused_on_a_failed_unit_says_how_the_window_flashes_it() {
     worker.send(Request::Batch {
         source: Source::Release(Some("v0.3.0".into())),
         filter: Filter {
-            board: BatchBoard::McuLink,
+            boards: vec![BatchBoard::McuLink],
             stock: StockFilter::Any,
             ours: OursFilter::Any,
             bootloaders: false,

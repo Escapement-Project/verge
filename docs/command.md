@@ -171,7 +171,7 @@ does, and:
 | `--take KINDS` | which probes to update: `stock` for NXP's firmware, `verge`, and `isp` for any probe in ISP mode. The default is `stock,verge` |
 | `--verge-any` | takes every build of Verge. Without it, a batch takes only builds older than the image, and those with no version. NXP's firmware and local files have no release version to compare, so with those, either add this or leave `verge` out of `--take` |
 | `--stock-below VERSION` | takes only NXP firmware older than this |
-| `--board BOARD` | `mcu-link`, the default, or `mcu-link-pro`. A probe in ISP mode can't say which it is, so `--take isp` takes any |
+| `--board BOARDS` | `mcu-link`, `mcu-link-pro` or both, with a comma between them. The default is both. A board the image isn't built for is left out. A probe in ISP mode can't say which it is, so `--take isp` takes any |
 | `--include-attached` | also takes the probes already plugged in |
 | `--count N` | stops after N successful updates. Skipped and failed probes don't count, and one flashed with its jumper fitted counts once it's back without it |
 | `--record FILE` | where to write the record. The default is `verge-batch-<time>.jsonl` in the current folder, and a file that exists is added to. A name ending in `.csv` gets [a list](#the-record) instead |

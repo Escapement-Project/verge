@@ -673,7 +673,7 @@ fn a_batch_asks_once_and_says_what_it_takes() {
             "Download release v0.3.0 of Escapement-Project/mculink-verge from GitHub (",
         ))
         .stderr(predicate::str::contains(
-            " KiB), and flash it onto every standalone MCU-Link running NXP's firmware older than V3.200 or in ISP mode, attached from now on?",
+            " KiB), and flash it onto every standalone MCU-Link and MCU-Link Pro running NXP's firmware older than V3.200 or in ISP mode, attached from now on?",
         ))
         .stderr(predicate::str::contains(
             "In ISP mode an MCU-Link looks like any other LPC55S69 board.",
@@ -691,7 +691,7 @@ fn ours_any_takes_ours_as_stock_below_takes_stock() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "every standalone MCU-Link running Verge or in ISP mode, attached from now on?",
+            "every standalone MCU-Link and MCU-Link Pro running Verge or in ISP mode, attached from now on?",
         ))
         .stderr(predicate::str::contains("This replaces NXP's firmware").not());
 }
@@ -962,7 +962,7 @@ fn a_batch_that_cannot_date_ours_does_not_arm() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "onto every standalone MCU-Link running NXP's firmware, attached from now on?",
+            "onto every standalone MCU-Link and MCU-Link Pro running NXP's firmware, attached from now on?",
         ))
         .stderr(predicate::str::contains("Pass --yes"));
     std::fs::remove_dir_all(&dir).unwrap();
@@ -2597,7 +2597,7 @@ fn take_takes_commas() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "every standalone MCU-Link running NXP's firmware or in ISP mode",
+            "every standalone MCU-Link and MCU-Link Pro running NXP's firmware or in ISP mode",
         ));
 }
 

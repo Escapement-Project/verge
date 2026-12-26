@@ -372,9 +372,17 @@ struct BatchArgs {
     /// Take probes attached already, not only those plugged in from now on.
     #[arg(long)]
     include_attached: bool,
-    /// The board to take.
-    #[arg(long, value_enum, ignore_case = true, default_value_t = BoardArg::McuLink)]
-    board: BoardArg,
+    /// The boards to take, as `mcu-link,mcu-link-pro`. A batch leaves out a board its image is not
+    /// built for.
+    #[arg(
+        long,
+        value_enum,
+        value_name = "BOARDS",
+        value_delimiter = ',',
+        ignore_case = true,
+        default_values_t = [BoardArg::McuLink, BoardArg::McuLinkPro]
+    )]
+    board: Vec<BoardArg>,
     /// Stop once this many probes are updated. One flashed with its jumper fitted counts once it is
     /// back without it.
     #[arg(long, value_name = "N", value_parser = parse_count)]
@@ -1470,10 +1478,15 @@ fn batch<B: Bus + Sync, H: Http>(
         OursFilter::None
     };
     let filter = Filter {
-        board: match args.board {
-            BoardArg::McuLink => Board::McuLink,
-            BoardArg::McuLinkPro => Board::McuLinkPro,
-        },
+        boards: Board::ALL
+            .into_iter()
+            .filter(|board| {
+                args.board.contains(&match board {
+                    Board::McuLink => BoardArg::McuLink,
+                    Board::McuLinkPro => BoardArg::McuLinkPro,
+                })
+            })
+            .collect(),
         stock,
         ours,
         bootloaders: args.take.contains(&Take::Isp),
@@ -1498,14 +1511,14 @@ fn batch<B: Bus + Sync, H: Http>(
         lead.push("The batch flashes each probe it takes without asking again.".to_owned());
         lead
     };
-    let question = |what: &str| format!("{what} onto {}?", filter.describe());
+    let question = |what: &str, filter: &Filter| format!("{what} onto {}?", filter.describe());
     let mut asked = false;
     let loaded = load(&args.source, github, None, true, |what| {
         asked = true;
         confirm(
             // Only a release of ours is downloaded.
             &lead(true),
-            &question(&format!("Download {what}, and flash it")),
+            &question(&format!("Download {what}, and flash it"), &filter),
             args.yes,
         )
     })?;
@@ -1514,7 +1527,9 @@ fn batch<B: Bus + Sync, H: Http>(
         return Ok(());
     }
     let armed = Armed::new(loaded, core_source, github.repo().clone());
-    armed.check(&filter).map_err(|error| arm_refusal(&error))?;
+    let fitted = armed
+        .fit(filter.clone())
+        .map_err(|error| arm_refusal(&error))?;
     let Armed {
         image,
         name,
@@ -1533,7 +1548,11 @@ fn batch<B: Bus + Sync, H: Http>(
     }
     if !asked {
         let lead = lead(!version.is_stock());
-        confirm(&lead, &question(&format!("Flash {name}")), args.yes)?;
+        confirm(
+            &lead,
+            &question(&format!("Flash {name}"), &fitted),
+            args.yes,
+        )?;
     }
     let record = RecordWriter::open(&path)
         .with_context(|| format!("opening the record file {}", path.display()))?;
@@ -1547,13 +1566,13 @@ fn batch<B: Bus + Sync, H: Http>(
     };
     outputln!(
         "Armed: {name}, for {}. Recording to {}. Plug probes in; Ctrl-C stops taking new ones.",
-        filter.describe(),
+        fitted.describe(),
         path.display()
     );
     let mut batch = Batch::arm(
         bus,
         armed,
-        filter,
+        fitted,
         Timing::default(),
         stop.clone(),
         cancel.clone(),

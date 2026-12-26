@@ -44,7 +44,7 @@ pub(in crate::app) struct BatchForm {
     isp: bool,
     attached: bool,
     stop_after: bool,
-    board: Board,
+    boards: [(Board, bool); 2],
     count: String,
     record: String,
     dir: PathBuf,
@@ -68,7 +68,7 @@ impl BatchForm {
             isp: false,
             attached: false,
             stop_after: false,
-            board: Board::McuLink,
+            boards: Board::ALL.map(|board| (board, true)),
             count: String::new(),
             record: record_path(dir),
             dir: dir.to_path_buf(),
@@ -106,6 +106,17 @@ impl BatchForm {
                 "Tick at least one kind of probe for the batch to take.".into(),
             ));
         }
+        let boards: Vec<Board> = self
+            .boards
+            .iter()
+            .filter_map(|(board, taken)| taken.then_some(*board))
+            .collect();
+        if boards.is_empty() {
+            return Err((
+                Field::Board,
+                "Tick at least one board for the batch to take.".into(),
+            ));
+        }
         let limit = if self.stop_after {
             let count: NonZeroUsize = self.count.trim().parse().map_err(|_| {
                 (
@@ -119,7 +130,7 @@ impl BatchForm {
         };
         Ok((
             Filter {
-                board: self.board,
+                boards,
                 stock,
                 ours,
                 bootloaders: self.isp,
@@ -337,8 +348,12 @@ fn mark(result: Settled, face: &Face) -> (Glyph, Fill, Color32) {
 impl VergeApp {
     /// The image chosen above, as a batch's source, or why there is none. A batch that cannot arm
     /// with it says so here, as far as the choice tells before the image is loaded: a release's
-    /// image is checked against the board once it is downloaded.
-    fn batch_source(&self, filter: &Filter) -> Result<(Source, String), (Field, String)> {
+    /// image is checked against the boards once it is downloaded. A file's narrows the filter to the
+    /// boards it is built for.
+    fn batch_source(
+        &self,
+        mut filter: Filter,
+    ) -> Result<(Source, String, Filter), (Field, String)> {
         let image = |reason: String| (Field::Image, reason);
         // Where the image does not suit the units ticked, the field to change.
         let refused = |error: &ArmError| {
@@ -377,7 +392,7 @@ impl VergeApp {
                     image: Ok(image),
                     version,
                 }) => {
-                    batch::check(filter, image, version).map_err(|error| refused(&error))?;
+                    filter = batch::fit(filter, image, version).map_err(|error| refused(&error))?;
                     (
                         Source::File(path.clone()),
                         path.display().to_string(),
@@ -397,7 +412,7 @@ impl VergeApp {
         filter
             .check_version(&version)
             .map_err(|error| refused(&error))?;
-        Ok((source, what))
+        Ok((source, what, filter))
     }
 
     pub(in crate::app) fn batch_view(&mut self, ui: &mut Ui, now: f64) {
@@ -416,8 +431,8 @@ impl VergeApp {
             ui.disable();
         }
         let ready = self.batch_form.filter().and_then(|(filter, limit)| {
-            self.batch_source(&filter)
-                .map(|(source, what)| (source, what, filter, limit))
+            self.batch_source(filter)
+                .map(|(source, what, filter)| (source, what, filter, limit))
         });
         // Why the batch cannot arm, under the field it is about as well as at the foot.
         let refused = ready.as_ref().err().cloned();
@@ -491,11 +506,10 @@ impl VergeApp {
         });
         field(ui, "Board", |ui| {
             ui.horizontal(|ui| {
-                for board in Board::ALL {
-                    ui.radio_value(
-                        &mut form.board,
-                        board,
-                        text(Role::Body, board.to_string()).color(face.ink),
+                for (board, taken) in &mut form.boards {
+                    ui.checkbox(
+                        taken,
+                        text(Role::Body, sentence_case(board.name())).color(face.ink),
                     );
                 }
             });

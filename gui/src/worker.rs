@@ -620,7 +620,7 @@ fn run_batch<B: Bus + Sync, H: Http + Clone + Send + 'static>(
         return Ok(Tally::default());
     };
     let armed = Armed::new(loaded, source.clone(), github.repo().clone());
-    armed.check(&filter).map_err(|error| arm_error(&error))?;
+    let filter = armed.fit(filter).map_err(|error| arm_error(&error))?;
     // The default record directory, the user's data directory, need not exist yet.
     if let Some(dir) = record.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)

@@ -7,6 +7,11 @@ compatibility.
 
 ## [Unreleased]
 
+### Changed
+
+- `verge batch` takes the small probe and the Pro in one run. `--board mcu-link` or
+  `--board mcu-link-pro` takes only one of them. In verge-gui you tick the boards on the Batch page.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added
