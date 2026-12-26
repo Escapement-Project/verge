@@ -69,6 +69,10 @@ Start recording begins a capture and saves it as it goes. That clears the probe'
 can cut the power through J9 for about 0.2 s. [Auto range and High
 range](energy.md#the-two-current-ranges) choose how it uses the Pro's two current ranges.
 
+Turn on Analog input to record the voltage on J19 pin 12 as well. [The analog
+input](energy.md#the-analog-input) says what it can follow. If the button is greyed out, the probe
+needs a newer Verge.
+
 If another program already runs a capture, Record running capture joins it at that program's rate.
 Stopping that recording leaves the capture running, because the app stops only a capture it started.
 To end one that was left behind, run `verge energy stop`.
@@ -78,8 +82,8 @@ and on a Pro without the measuring circuit, it has the pins alone.
 
 ### The graph
 
-The graph shows current, voltage or power, with the DIO pins and any markers in rows of their own. A
-recording you open is shown whole.
+The graph shows current, voltage or power, with the DIO pins and any markers in rows of their own.
+The analog input has a row too, `AIN`, if you recorded it. A recording you open is shown whole.
 
 Above it are the main figures for the part you can see: its length, the average and peak current,
 and the energy. Select an interval and they're for that interval. Beside them is the [current
@@ -106,8 +110,9 @@ single samples, a pale one is [under range](energy.md#the-two-current-ranges).
 Drag along the time axis, or hold Shift and drag across the graph. With Select on, any drag selects.
 The panel then shows the duration, the lowest, mean and highest current, the voltage, the power, the
 charge and the energy, and how much of the interval wasn't measured. That part adds nothing to the
-charge or the energy. The same figures for all you can see are beside them. The numbers come from
-the samples, so zooming doesn't change them.
+charge or the energy. The analog input adds its lowest, mean and highest voltage. The same figures
+for all you can see are beside them. The numbers come from the samples, so zooming doesn't change
+them.
 
 You can type the interval's ends exactly, or use Select to next marker to select from one marker to
 the next.

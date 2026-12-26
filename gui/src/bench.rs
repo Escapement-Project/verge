@@ -1047,7 +1047,11 @@ impl Bench {
             .show(ui, |ui| {
                 self.poll(ui);
                 self.read_whole(ui.ctx());
-                self.graph(ui);
+                // A graph with many rows needs more than a small window has.
+                let height = ui.available_height();
+                ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.graph(ui, height));
             });
     }
 
@@ -2402,7 +2406,7 @@ impl Bench {
     /// The main figures over the graph: the selection's, or the visible window's without one. While
     /// comparing, the recording's own and the ones it is compared with, which are of whole
     /// recordings too.
-    fn headline(&mut self, ui: &mut Ui) {
+    fn headline(&mut self, ui: &mut Ui, height: f32) {
         let figures = self.figures();
         if self.compared.is_none() {
             if let Some(figures) = figures {
@@ -2412,7 +2416,7 @@ impl Bench {
             return;
         }
         // The panel has the selection's too, so a small window goes without them here.
-        let room = ui.available_height() > 480.0;
+        let room = height > 480.0;
         if let Some(figures) = figures.filter(|_| room && self.state.selection.is_some()) {
             figures.line(ui, figures.whose, &figures.how, HOW);
         }
@@ -2560,19 +2564,19 @@ impl Bench {
         read
     }
 
-    fn graph(&mut self, ui: &mut Ui) {
+    /// The graph and what goes over and under it, in `height` where its rows fit that.
+    fn graph(&mut self, ui: &mut Ui, height: f32) {
         let face = style::face(ui.ctx());
+        let start = ui.cursor().top();
+        let left = |ui: &Ui| height - (ui.cursor().top() - start);
         self.toolbar(ui);
-        self.headline(ui);
+        self.headline(ui, left(ui));
         if let Some(why) = self.unpowered() {
             edged(ui, style::Status::Attention, why);
             ui.add_space(space::S);
         }
         let (Some(viewer), Some(channels)) = (self.viewer.clone(), self.channels.as_ref()) else {
-            let size = vec2(
-                ui.available_width(),
-                (ui.available_height() - 100.0).max(160.0),
-            );
+            let size = vec2(ui.available_width(), (left(ui) - self.footer).max(160.0));
             Frame::new()
                 .fill(face.surface)
                 .stroke(Stroke::new(1.0, face.hair))
@@ -2600,8 +2604,10 @@ impl Bench {
                         );
                     });
                 });
+            let end = ui.cursor().top();
             ui.add_space(space::S);
             self.files(ui);
+            self.measure_footer(ui, end);
             return;
         };
         let palette = palette(face);
@@ -2656,7 +2662,7 @@ impl Bench {
         .now(now)
         .motion(motion(ui.ctx()));
         let least = graph.least_height(ui.ctx());
-        let room = ui.available_height() - self.footer;
+        let room = left(ui) - self.footer;
         // The overview strip goes before the trace drops under its room.
         let strip = if trace.is_some() && room - STRIP - space::S >= least + TRACE_ROOM {
             STRIP + space::S
@@ -2707,8 +2713,12 @@ impl Bench {
         }
         ui.add_space(space::S);
         self.files(ui);
-        // What follows the graph, measured each frame so the graph leaves room for it.
-        let footer = ui.cursor().top() - top - height - strip + space::S;
+        self.measure_footer(ui, top + height + strip);
+    }
+
+    /// What follows the graph from `end` on, measured each frame so the graph leaves room for it.
+    fn measure_footer(&mut self, ui: &Ui, end: f32) {
+        let footer = ui.cursor().top() - end + space::S;
         if (footer - self.footer).abs() > 0.5 {
             self.footer = footer;
             ui.ctx().request_repaint();
@@ -3468,6 +3478,25 @@ mod tests {
             ))
             .is_some()
         );
+    }
+
+    /// With no recording open, the buttons at the bottom are whole, not cut by the page's end.
+    #[test]
+    fn an_empty_bench_shows_its_buttons_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        // The row that lists what is kept is the taller one.
+        let kept = dir.path().join("captures").join("demo.tickwave");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        write(&kept, &messages(1000, 1_000, pulses, false, &[]));
+        let mut h = harness(Bench::new(dir.path()));
+        until(&mut h, "the kept recording", |b| {
+            b.io.is_none() && !b.recovered.is_empty()
+        });
+        h.run_steps(5);
+        // The page ends as far from the window's bottom as it starts from its top.
+        let margin = h.get_by_label("Select").rect().top();
+        let end = h.ctx.content_rect().bottom() - margin;
+        assert!(h.get_by_label("Export CSV…").rect().bottom() <= end);
     }
 
     /// The lane of markers takes no room over a recording that has none.

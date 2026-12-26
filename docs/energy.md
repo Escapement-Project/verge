@@ -70,7 +70,8 @@ capture has a few after each fall, before it switches down.
 
 ## The analog input
 
-`verge energy record --analog` also records the voltage on [J19 pin
+`verge energy record --analog`, or Analog input in the [desktop app](desktop-app.md#recording), also
+records the voltage on [J19 pin
 12](https://escapement-project.github.io/verge/docs/pins-and-jumpers/#pro-J19), from 0 to 3.3 V, so
 you can see what a signal on your board did as the current changed.
 

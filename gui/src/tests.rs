@@ -623,6 +623,53 @@ fn a_recording_shows_the_analog_input_it_was_asked_for() {
     until(&mut h, "Start recording");
 }
 
+/// The rows a recording with the analog input has don't fit the smallest window, so what is under
+/// them is reached by scrolling.
+#[test]
+fn what_is_under_a_tall_graph_is_in_reach() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(860.0, 640.0))
+        .with_context_setup(still)
+        .build_ui_state(
+            |ui, app: &mut VergeApp| app.show(ui),
+            window_on(
+                SimBus::scenario("ours-pro").unwrap().paced(1.0),
+                dir.path().to_owned(),
+                false,
+            ),
+        );
+    until(&mut h, "Bench");
+    press(&mut h, "Bench");
+    until(&mut h, "Start recording");
+    press(&mut h, "Analog input");
+    press(&mut h, "Start recording");
+    until(&mut h, "Analog mean");
+    press(&mut h, "Stop recording");
+    until(&mut h, "Start recording");
+    h.run_steps(20);
+    let export = |h: &Harness<'_, VergeApp>| h.get_by_label("Export CSV…").rect();
+    let log = h.get_by_label("Log").rect();
+    assert!(export(&h).bottom() > log.top(), "the graph fits after all");
+    h.get_by_label("Export CSV…").scroll_to_me();
+    h.run_steps(20);
+    let scrolled = export(&h);
+    assert!(scrolled.bottom() < log.top());
+    // Over the plot the wheel zooms, and the page stays where it is.
+    let plot = h.get_by_label_contains("Plot.").rect();
+    h.hover_at(plot.intersect(h.ctx.content_rect()).center());
+    h.step();
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, 60.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(30);
+    assert_eq!(export(&h), scrolled);
+}
+
 /// A Pro whose firmware can't read the input shows the switch, and pressing it does nothing.
 #[test]
 fn the_analog_input_waits_for_firmware_that_has_it() {

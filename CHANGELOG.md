@@ -10,8 +10,9 @@ compatibility.
 ### Added
 
 - `verge energy record --analog` also records the voltage on the Pro's J19 pin 12, from 0 to 3.3 V,
-  and ends with its lowest, highest and average. `verge energy show` has them too. It needs a Verge
-  build with the analog input.
+  and ends with its lowest, highest and average. `verge energy show` has them too. In verge-gui,
+  turn on Analog input before you start: the graph has a row for it, and the panel its figures. It
+  needs a Verge build with the analog input.
 
 ## [0.6.0] - 2026-12-25
 
