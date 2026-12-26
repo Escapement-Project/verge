@@ -17,7 +17,7 @@ use escapement_tickwave_egui::view::{
     Answer, ChannelStatistics, MarkerCursor, Recording, Statistics,
 };
 use escapement_tickwave_egui::{
-    Extras, Graph, Notes, Palette, Shown, Strip, ViewState, Viewer, Window, Y,
+    Extras, Flag, Graph, Notes, Palette, Shown, Strip, ViewState, Viewer, Window, Y,
 };
 use escapement_verge_probe::detect::{Jumpered, State};
 use escapement_verge_probe::tickwave::wakeups::WakeUps;
@@ -2574,7 +2574,11 @@ impl Bench {
         let palette = palette(face);
         let trace = channels.trace(self.quantity);
         let lanes = channels.lanes.clone();
-        let flag = channels.under;
+        let under_range = trace.zip(channels.under).map(|(trace, channel)| Flag {
+            trace,
+            channel,
+            word: Some("under range"),
+        });
         let high_range_only = channels.high_range_only;
         let i = channels.i;
         let now = self.now();
@@ -2593,8 +2597,7 @@ impl Bench {
         };
         let graph = match trace {
             Some(trace) => Graph::new(&viewer, &mut self.state, &palette, trace)
-                .flag(flag)
-                .flag_word("under range")
+                .flags(under_range.as_slice())
                 .include_zero(true),
             None => Graph::lanes_only(&viewer, &mut self.state, &palette),
         }
