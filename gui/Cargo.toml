@@ -17,8 +17,8 @@ same-file = "1.0.6"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 escapement-verge-probe = { version = "0.10.0", git = "https://github.com/Escapement-Project/verge-probe", features = ["tickwave"] }
-escapement-tickwave-desktop = { version = "0.3.0", git = "https://github.com/Escapement-Project/tickwave", tag = "v0.3.0" }
-escapement-tickwave-egui = { version = "0.3.0", git = "https://github.com/Escapement-Project/tickwave", tag = "v0.3.0", features = ["face"] }
+escapement-tickwave-desktop = { version = "0.3.0", git = "https://github.com/Escapement-Project/tickwave", rev = "1f722b0579da913780efcdc3575d55f7e9db8d85" }
+escapement-tickwave-egui = { version = "0.3.0", git = "https://github.com/Escapement-Project/tickwave", rev = "1f722b0579da913780efcdc3575d55f7e9db8d85", features = ["face"] }
 jiff = "1.0.1"
 
 [lints]
