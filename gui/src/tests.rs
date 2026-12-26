@@ -577,8 +577,6 @@ fn every_fills_words_read_on_it() {
     }
 }
 
-/// Renders the window's states to PNG for a person to look at. Needs a GPU adapter.
-///
 #[test]
 fn a_probe_shows_its_serial_ports() {
     let (app, _backend) = manual_app("ours-pro", false);
@@ -734,6 +732,8 @@ fn analog_pictures() {
     }
 }
 
+/// Renders the window's states to PNG for a person to look at. Needs a GPU adapter.
+///
 /// `VERGE_GUI_SHOTS=<dir> cargo test -p escapement-verge-gui pictures -- --ignored`
 #[test]
 #[ignore = "renders with wgpu into $VERGE_GUI_SHOTS"]

@@ -2389,15 +2389,16 @@ impl Bench {
             }
             let fitted = matches!(self.state.y, Y::Fit);
             if (trace || self.channels.is_some()) && choice(ui, "Fit Y", fitted).clicked() {
-                self.state.y = match (fitted, &self.shown) {
-                    // Off the fit where it stands: the range drawn last frame.
-                    (true, Some(shown)) => Y::Fixed {
-                        low: shown.y.0,
-                        high: shown.y.1,
-                    },
-                    (true, None) => Y::Fit,
-                    (false, _) => Y::Fit,
+                // Off the fit where it stands: each row's range as the last frame drew it.
+                let drawn = self.shown.as_ref().filter(|_| fitted);
+                let held = |range: Option<(f64, f64)>| match range {
+                    Some((low, high)) => Y::Fixed { low, high },
+                    None => Y::Fit,
                 };
+                let analog = self.channels.as_ref().and_then(|c| c.analog);
+                let analog = drawn.and_then(|d| d.traces.iter().find(|t| Some(t.0) == analog));
+                self.analog_y = held(analog.map(|t| t.1));
+                self.state.y = held(drawn.map(|d| d.y));
             }
         });
         ui.add_space(space::S);
@@ -3914,6 +3915,54 @@ mod tests {
         assert_eq!(h.state().state.y, Y::Fit);
     }
 
+    /// The same messages from a capture that reads the analog input too.
+    fn with_analog(messages: Vec<Message>, code: impl Fn(u32) -> u16) -> Vec<Message> {
+        let read = |message| match message {
+            Message::Header(mut header) => {
+                header.analog_full_scale_mv = Some(6000);
+                Message::Header(header)
+            }
+            Message::Pairs(pairs) => {
+                let sequences = pairs.first_sequence..;
+                let codes = pairs.pairs.iter().zip(sequences).map(|(_, i)| code(i));
+                let codes = codes.collect();
+                Message::Pairs(pairs.with_analog(codes))
+            }
+            other => other,
+        };
+        messages.into_iter().map(read).collect()
+    }
+
+    /// The analog input's row has a scale of its own, and Fit Y holds and frees both rows.
+    #[test]
+    fn fit_y_and_the_wheel_reach_the_analog_inputs_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let ramp = |i| (i % 1000 * 32) as u16;
+        let recording = with_analog(messages(1000, 20_000, pulses, false, &[]), ramp);
+        let mut h = opened(dir.path(), &recording);
+        let ranges = |h: &Harness<'_, Bench>| h.state().shown.as_ref().unwrap().traces.clone();
+        let fixed = |(_, (low, high)): (usize, (f64, f64))| Y::Fixed { low, high };
+        let channels = h.state().channels.as_ref().unwrap();
+        let (current, analog) = (channels.i.unwrap(), channels.analog.unwrap());
+        let drawn = ranges(&h);
+        assert_eq!([drawn[0].0, drawn[1].0], [current, analog]);
+        click(&mut h, "Fit Y");
+        assert_eq!(
+            [h.state().state.y, h.state().analog_y],
+            [fixed(drawn[0]), fixed(drawn[1])]
+        );
+        h.step();
+        let scale = h.state().shown.as_ref().unwrap().scales[1];
+        wheel(&mut h, scale.center());
+        assert_eq!(h.state().state.y, fixed(drawn[0]));
+        assert_ne!(h.state().analog_y, fixed(drawn[1]));
+        // Another quantity in the first row starts out fitted, and so does this one.
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Voltage")
+            .click_accesskit();
+        h.run_steps(2);
+        assert_eq!(ranges(&h)[1], drawn[1]);
+    }
+
     /// With Fit Y on, the wheel over the current's scale changes nothing: it would turn Fit Y off
     /// unasked. Off, it zooms the scale, and over the trace it zooms time either way.
     #[test]
@@ -5012,6 +5061,7 @@ mod tests {
     /// Frame time, data-to-screen latency and memory while a recording is written at 25,000 and at
     /// 100,000 pairs a second, for 30 s each, the frames paced at 60 a second; `VERGE_FIGURES_RATES`
     /// (comma-separated) and `VERGE_FIGURES_SECONDS` change them, and memory is sampled every 10 s.
+    /// `VERGE_FIGURES_ANALOG` adds the analog input and its row.
     /// `VERGE_FIGURES_POINTER` (`x,y` in points) holds the pointer there throughout, and
     /// `VERGE_FIGURES_SHOT` saves the panel there 5 s in.
     /// A measurement, not a check: build for release and hold the process to one core, as verge's
@@ -5035,7 +5085,10 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("captures").join("live.tickwave");
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            let all = messages(rate, rate * seconds, pulses, true, &[]);
+            let mut all = messages(rate, rate * seconds, pulses, true, &[]);
+            if std::env::var_os("VERGE_FIGURES_ANALOG").is_some() {
+                all = with_analog(all, |i| (i % 1000 * 32) as u16);
+            }
             let mut writer = FileWriter::create(&path, Context::default()).unwrap();
             writer.ingest(&all[0]).unwrap();
             let slot = writer.snapshots();
