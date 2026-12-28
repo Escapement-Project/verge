@@ -104,6 +104,9 @@ single samples, a pale one is [under range](energy.md#the-two-current-ranges).
 ### Measuring an interval
 
 Drag along the time axis, or hold Shift and drag across the graph. With Select on, any drag selects.
+Flags A and B stand at the two ends. Drag one to move that end. Over a pin's row an end snaps to a
+change close by, so you can measure a pulse exactly.
+
 The panel then shows the duration, the lowest, mean and highest current, the voltage, the power, the
 charge and the energy, and how much of the interval wasn't measured. That part adds nothing to the
 charge or the energy. The same figures for all you can see are beside them. The numbers come from

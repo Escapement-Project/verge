@@ -17,7 +17,7 @@ use escapement_tickwave_egui::view::{
     Answer, ChannelStatistics, MarkerCursor, Recording, Statistics,
 };
 use escapement_tickwave_egui::{
-    Extras, Flag, Graph, Notes, Palette, Shown, Strip, ViewState, Viewer, Window, Y,
+    Cursors, Extras, Flag, Graph, Notes, Palette, Shown, Strip, ViewState, Viewer, Window, Y,
 };
 use escapement_verge_probe::detect::{Jumpered, State};
 use escapement_verge_probe::tickwave::wakeups::WakeUps;
@@ -407,7 +407,7 @@ const STRIP: f32 = 64.0;
 const NAMES: f32 = 72.0;
 /// What the trace keeps over the least height the graph can draw it at: the strip under the graph
 /// goes first.
-const TRACE_ROOM: f32 = 80.0;
+const TRACE_ROOM: f32 = 60.0;
 
 /// A question the panel asks itself, before it acts. The worker asks the others: driving pins, and
 /// turning the supply off under a capture.
@@ -435,6 +435,10 @@ pub struct Bench {
     channels: Option<Channels>,
     live: Option<Live>,
     state: ViewState,
+    /// The selection's ends.
+    cursors: Cursors,
+    /// Any drag on the graph selects, where it otherwise pans.
+    select_mode: bool,
     quantity: Quantity,
     marker_after: Option<MarkerCursor>,
     marker_selected: Option<MarkerCursor>,
@@ -504,6 +508,8 @@ impl Bench {
             channels: None,
             live: None,
             state: following(0),
+            cursors: Cursors::default(),
+            select_mode: false,
             quantity: Quantity::Current,
             marker_after: None,
             marker_selected: None,
@@ -619,18 +625,20 @@ impl Bench {
     pub(crate) fn ticks_per_second(&self) -> Option<f64> {
         Some(self.channels.as_ref()?.rate)
     }
-    #[cfg(test)]
     pub(crate) fn select(&mut self, selection: Range<i64>) {
-        self.state.selection = Some(selection);
+        place(&mut self.cursors, selection);
+    }
+    fn selection(&self) -> Option<Range<i64>> {
+        self.cursors.stretch()
     }
     /// The selection's readings, once the answer is for the selection on screen.
     #[cfg(test)]
     pub(crate) fn selection_statistics(&self) -> Option<Statistics> {
-        let selection = self.state.selection.as_ref()?;
+        let selection = self.selection()?;
         self.answer()?
             .statistics
             .get(1)
-            .filter(|s| s.interval == *selection)
+            .filter(|s| s.interval == selection)
             .cloned()
     }
     pub fn receive(&mut self, status: Status) {
@@ -728,6 +736,8 @@ impl Bench {
         self.whole_read = None;
         self.dio_lost = None;
         self.state = following(0);
+        self.cursors.clear();
+        self.select_mode = false;
     }
     fn open(&mut self, path: PathBuf) {
         // The recording under way opens as it is written: repairing it would cut it short.
@@ -1513,7 +1523,7 @@ impl Bench {
         .clicked()
             && let (Some(start), Some(end)) = (self.marker_selected, successor)
         {
-            self.state.selection = Some(start.tick..end.cursor.tick);
+            self.select(start.tick..end.cursor.tick);
         }
     }
 
@@ -1789,11 +1799,11 @@ impl Bench {
         ui.add_space(space::L);
         let window = answer.statistics.first();
         // The answer's selection is the one asked; one moved since waits for its own.
-        let selection = self.state.selection.as_ref().map(|selection| {
+        let selection = self.selection().map(|selection| {
             answer
                 .statistics
                 .get(1)
-                .filter(|statistics| statistics.interval == *selection)
+                .filter(|statistics| statistics.interval == selection)
         });
         if channels.i.is_some() {
             if let Some(cycle) = self.whole_measurements(ui, selection) {
@@ -1806,11 +1816,12 @@ impl Bench {
         let Some(channels) = self.channels.as_ref() else {
             return;
         };
-        if let Some(selection) = self.state.selection.clone() {
+        // Both ends typed alike still show, to be typed on.
+        if let [Some(a), Some(b)] = self.cursors.ticks() {
             let mut changed = None;
             ui.horizontal(|ui| {
-                let mut start = channels.seconds(selection.start);
-                let mut end = channels.seconds(selection.end);
+                let mut start = channels.seconds(a.min(b));
+                let mut end = channels.seconds(a.max(b));
                 let from = ui.add(
                     egui::DragValue::new(&mut start)
                         .speed(0.001)
@@ -1830,14 +1841,17 @@ impl Bench {
                 }
             });
             if let Some(selection) = changed {
-                self.state.selection = Some(selection);
+                place(&mut self.cursors, selection);
             }
             ui.horizontal(|ui| {
-                if outline(ui, "Zoom to selection", true).clicked() {
-                    self.state.window = Window::At(selection.clone());
+                let selection = self.cursors.stretch();
+                if outline(ui, "Zoom to selection", selection.is_some()).clicked()
+                    && let Some(selection) = selection
+                {
+                    self.state.window = Window::At(selection);
                 }
                 if outline(ui, "Clear", true).clicked() {
-                    self.state.selection = None;
+                    self.cursors.clear();
                 }
             });
         }
@@ -1997,7 +2011,7 @@ impl Bench {
         };
         let start = channels.ticks(cycle.longest_at);
         let width = channels.ticks(cycle.longest);
-        self.state.selection = Some(start..start + width);
+        self.select(start..start + width);
         self.state.window = Window::At(start - 2 * width..start + 3 * width);
     }
 
@@ -2122,7 +2136,7 @@ impl Bench {
         }
         let lanes = channels.lanes.clone();
         let mut intervals = vec![answer.window.clone()];
-        intervals.extend(self.state.selection.clone());
+        intervals.extend(self.selection());
         intervals
             .into_iter()
             .map(|interval| {
@@ -2240,7 +2254,7 @@ impl Bench {
             } else {
                 "Open a recording to export it."
             };
-            let what = if self.state.selection.is_some() {
+            let what = if self.selection().is_some() {
                 "Exports the selection, with whole samples at its ends. Clear it to export all."
             } else {
                 "Exports the whole recording."
@@ -2250,7 +2264,7 @@ impl Bench {
                 if response.clicked()
                     && let Some(from) = self.path.clone()
                 {
-                    let interval = self.state.selection.clone();
+                    let interval = self.selection();
                     self.ask_file(
                         ui.ctx(),
                         FileAction::Export {
@@ -2347,8 +2361,8 @@ impl Bench {
             if trace || rate.is_some() {
                 ui.add_space(space::M);
             }
-            if choice(ui, "Select", self.state.select_mode).clicked() {
-                self.state.select_mode = !self.state.select_mode;
+            if choice(ui, "Select", self.select_mode).clicked() {
+                self.select_mode = !self.select_mode;
             }
             let fitted = matches!(self.state.y, Y::Fit);
             if (trace || self.channels.is_some()) && choice(ui, "Fit Y", fitted).clicked() {
@@ -2380,7 +2394,7 @@ impl Bench {
         }
         // The panel has the selection's too, so a small window goes without them here.
         let room = ui.available_height() > 480.0;
-        if let Some(figures) = figures.filter(|_| room && self.state.selection.is_some()) {
+        if let Some(figures) = figures.filter(|_| room && self.selection().is_some()) {
             figures.line(ui, figures.whose, &figures.how, HOW);
         }
         let now = self.whole_figures();
@@ -2458,15 +2472,12 @@ impl Bench {
     /// What the line over the graph says of the selection, or of the visible window without one.
     fn figures(&mut self) -> Option<Figures> {
         let answer = self.answer_now()?;
-        let interval = self
-            .state
-            .selection
-            .clone()
-            .unwrap_or_else(|| answer.window.clone());
+        let selection = self.selection();
+        let interval = selection.clone().unwrap_or_else(|| answer.window.clone());
         let read_on = self.read_on(&interval);
         let channels = self.channels.as_ref()?;
         channels.i?;
-        let (whose, statistics) = match &self.state.selection {
+        let (whose, statistics) = match &selection {
             // The answer's selection is the one asked; one moved since waits for its own.
             Some(selection) => (
                 "Selection",
@@ -2605,6 +2616,10 @@ impl Bench {
         .extras(extras)
         .notes(notes)
         .value_gestures(!fitted)
+        .cursors(&mut self.cursors)
+        .cursor_statistics(true)
+        .cursor_clicks(false)
+        .drag_sets_cursors(self.select_mode)
         .now(now)
         .motion(motion(ui.ctx()));
         let least = graph.least_height(ui.ctx());
@@ -2881,6 +2896,11 @@ fn refusal(unit: &Unit) -> Option<(String, bool)> {
         ),
         _ => (sentence(&error.to_string()), false),
     })
+}
+
+fn place(cursors: &mut Cursors, selection: Range<i64>) {
+    cursors.place_a_at(selection.start);
+    cursors.place_b_at(selection.end);
 }
 
 /// A view that follows the recording's end, `span` ticks wide.
@@ -3561,7 +3581,7 @@ mod tests {
         assert_eq!(row(&h, "Awake for"), ["30.00 ms", "30.00 ms"]);
         assert_eq!(row(&h, "Battery life"), ["15.8 days", "15.8 days"]);
 
-        h.state_mut().state.selection = None;
+        h.state_mut().cursors.clear();
         h.state_mut().state.window = Window::At(seconds(&h, 12.1)..seconds(&h, 12.9));
         until(&mut h, "the smaller window's answer", |b| {
             b.answer_now().is_some_and(|a| a.statistics.len() == 1)
@@ -3800,7 +3820,184 @@ mod tests {
         click(&mut h, "Zoom to selection");
         assert_eq!(h.state().state.window, Window::At(selection));
         click(&mut h, "Clear");
-        assert_eq!(h.state().state.selection, None);
+        assert_eq!(h.state().selection(), None);
+    }
+
+    /// Presses at `from`, drags to `to` and lets go, with `modifiers` held.
+    fn drag(
+        h: &mut Harness<'_, Bench>,
+        from: egui::Pos2,
+        to: egui::Pos2,
+        modifiers: egui::Modifiers,
+    ) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        h.event_modifiers(egui::Event::PointerMoved(from), modifiers);
+        h.step();
+        h.event_modifiers(button(from, true), modifiers);
+        h.step();
+        for part in 1..=4 {
+            let at = from.lerp(to, part as f32 / 4.0);
+            h.event_modifiers(egui::Event::PointerMoved(at), modifiers);
+            h.step();
+        }
+        h.event_modifiers(button(to, false), modifiers);
+        h.step();
+        h.step();
+    }
+
+    /// A drag selects with Shift, or with Select on, and pans otherwise. Either end can be moved
+    /// afterwards, and a click leaves both alone.
+    #[test]
+    fn a_drag_selects_and_an_end_can_be_moved() {
+        const NONE: egui::Modifiers = egui::Modifiers::NONE;
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
+        let window = Window::At(seconds(&h, 5.0)..seconds(&h, 15.0));
+        h.state_mut().state.window = window.clone();
+        settle(&mut h);
+        let shown = h.state().shown.as_ref().unwrap();
+        let (plot, y) = (shown.plot.clone(), shown.ground.center().y);
+        let width = plot.end - plot.start;
+        let at = |s: f32| egui::pos2(plot.start + (s - 5.0) / 10.0 * width, y);
+        // Within two points of where the pointer was.
+        let near = |h: &Harness<'_, Bench>, from: f64, to: f64| {
+            let part = h.state().selection().expect("a selection");
+            let slack = seconds(h, 20.0 / f64::from(width));
+            assert!((part.start - seconds(h, from)).abs() <= slack, "{part:?}");
+            assert!((part.end - seconds(h, to)).abs() <= slack, "{part:?}");
+        };
+
+        drag(&mut h, at(8.0), at(7.0), NONE);
+        assert_eq!(h.state().selection(), None, "it pans");
+        assert_ne!(h.state().state.window, window);
+        h.state_mut().state.window = window.clone();
+        settle(&mut h);
+
+        drag(&mut h, at(7.0), at(9.0), egui::Modifiers::SHIFT);
+        near(&h, 7.0, 9.0);
+        assert_eq!(h.state().state.window, window);
+        until(&mut h, "the selection's answer", |b| {
+            b.selection_statistics().is_some()
+        });
+
+        // Its end, taken by its line.
+        drag(&mut h, at(9.0), at(12.0), NONE);
+        near(&h, 7.0, 12.0);
+        assert_eq!(h.state().state.window, window);
+        until(&mut h, "the longer selection's answer", |b| {
+            b.selection_statistics().is_some()
+        });
+
+        let kept = h.state().selection();
+        drag(&mut h, at(8.0), at(8.0), NONE);
+        assert_eq!(h.state().selection(), kept, "a click leaves it");
+
+        click(&mut h, "Select");
+        drag(&mut h, at(13.0), at(10.0), NONE);
+        near(&h, 10.0, 13.0);
+        assert_eq!(h.state().state.window, window);
+    }
+
+    /// Over a pin's row an end goes to the change next to it, so a pulse can be measured exactly.
+    #[test]
+    fn a_selections_end_snaps_to_a_pins_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, true, &[]));
+        h.state_mut().state.window = Window::At(seconds(&h, 8.0)..seconds(&h, 10.0));
+        settle(&mut h);
+        let plot = h.state().shown.as_ref().unwrap().plot.clone();
+        let y = drawn(&h, "DIO3").expect("the pin's name").center().y;
+        let at = |s: f32| egui::pos2(plot.start + (s - 8.0) / 2.0 * (plot.end - plot.start), y);
+        // The pulse from 9.000 to 9.030 s, with both ends put about a point beside it.
+        drag(&mut h, at(8.997), at(9.033), egui::Modifiers::SHIFT);
+        let pulse = seconds(&h, 9.0)..seconds(&h, 9.03);
+        until(&mut h, "the pulse", |b| {
+            b.selection() == Some(pulse.clone())
+        });
+    }
+
+    /// The selection's figures while its recording is still written: one behind the end keeps
+    /// them, one that reaches past the end counts on, and both stand once the file is finished.
+    #[test]
+    fn a_selection_counts_on_while_its_recording_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("captures").join("live.tickwave");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let all = messages(1000, 20_000, pulses, false, &[]);
+        let (head, tail) = all.split_at(all.len() / 2);
+        let mut writer = FileWriter::create(&path, Context::default()).unwrap();
+        writer.ingest(&head[0]).unwrap();
+        let (mut h, instance) = rig(Bench::new(dir.path()));
+        h.state_mut()
+            .0
+            .receive(recording_status(&instance, &path, Some(writer.snapshots())));
+        h.step();
+        for message in &head[1..] {
+            writer.ingest(message).unwrap();
+            h.step();
+        }
+        let samples = |b: &Bench| {
+            let i = b.channels.as_ref()?.i?;
+            let statistics = b.selection_statistics()?;
+            Some(statistics.channels[i].as_ref()?.samples)
+        };
+        // The writer publishes once a second, and only when it is called.
+        let reach = |h: &mut Harness<'_, Rig>,
+                     writer: &mut FileWriter,
+                     what: &str,
+                     done: &dyn Fn(&Bench) -> bool| {
+            let late = Instant::now() + Duration::from_secs(20);
+            while !done(&h.state().0) {
+                assert!(Instant::now() < late, "{what}: {:?}", samples(&h.state().0));
+                writer.flush().unwrap();
+                h.step();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let ticks = |h: &Harness<'_, Rig>, s: f64| h.state().0.channels.as_ref().unwrap().ticks(s);
+
+        reach(&mut h, &mut writer, "the first half", &|b| {
+            b.answer_now().is_some_and(|a| a.extent.is_some())
+        });
+        let behind = ticks(&h, 2.0)..ticks(&h, 4.0);
+        h.state_mut().0.select(behind.clone());
+        reach(&mut h, &mut writer, "behind the end", &|b| {
+            samples(b) == Some(2000)
+        });
+        let first = h.state().0.selection_statistics();
+        let past = ticks(&h, 5.0)..ticks(&h, 18.0);
+        h.state_mut().0.select(past);
+        reach(&mut h, &mut writer, "as far as the end", &|b| {
+            samples(b).is_some_and(|n| (1..13_000).contains(&n))
+        });
+        for message in tail {
+            writer.ingest(message).unwrap();
+            h.step();
+        }
+        reach(&mut h, &mut writer, "all of it", &|b| {
+            samples(b) == Some(13_000)
+        });
+        h.state_mut().0.select(behind.clone());
+        reach(&mut h, &mut writer, "behind the end again", &|b| {
+            samples(b) == Some(2000)
+        });
+        assert_eq!(h.state().0.selection_statistics(), first);
+
+        assert!(writer.close().unwrap());
+        h.state_mut()
+            .0
+            .receive(recording_status(&instance, &path, None));
+        until(&mut h, "the compaction", |b| !b.busy());
+        settle(&mut h);
+        assert_eq!(h.state().0.selection(), Some(behind));
+        until(&mut h, "the finished file's figures", |b| {
+            samples(b) == Some(2000)
+        });
     }
 
     #[test]
@@ -3895,7 +4092,7 @@ mod tests {
         assert_eq!(row(&h, "Longest"), ["200.0 ms"]);
         click(&mut h, "Show the longest, at 7.00 s");
         let part = seconds(&h, 7.0)..seconds(&h, 7.2);
-        assert_eq!(h.state().state.selection, Some(part));
+        assert_eq!(h.state().selection(), Some(part));
         assert_eq!(
             h.state().state.window,
             Window::At(seconds(&h, 6.6)..seconds(&h, 7.6))
@@ -3942,7 +4139,7 @@ mod tests {
                 .is_some_and(|a| a.markers.successor.is_some())
         });
         click(&mut h, "Select to next marker");
-        assert_eq!(h.state().state.selection, Some(at..seconds(&h, 4.0)));
+        assert_eq!(h.state().selection(), Some(at..seconds(&h, 4.0)));
     }
 
     /// A marker picked in the graph's lane or in the list is the same pick: both centre it, keep

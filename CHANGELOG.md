@@ -22,6 +22,8 @@ compatibility.
   when it comes back.
 - `verge update` and verge-gui's Probes page say when an update replaces NXP's firmware, how to go
   back, and that the serial number changes.
+- In verge-gui a selection has flags at its ends, A and B. Drag one to move that end. Over a pin's row
+  an end snaps to a change close by, so you can measure a pulse exactly.
 
 ### Changed
 
