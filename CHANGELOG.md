@@ -47,6 +47,7 @@ compatibility.
   it.
 - verge-gui has one switch for day and night, in place of Day, Night and Desktop. It follows your
   desktop until you press it, and again once you switch back to what the desktop has.
+- Buttons in verge-gui are filled, so they stand out from the text around them.
 - `verge update` asks once, before it downloads anything. It asked again before the flash, and still
   does if the probe can't say which board it is.
 - `verge batch` counts each probe once. It ends with status 1 and names the probes if any was skipped,

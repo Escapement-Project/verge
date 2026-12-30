@@ -1,12 +1,26 @@
 //! How the window looks: the Escapement Project's face for its desktop apps, which
 //! `escapement-tickwave-desktop` shares with tickwave's viewer, and the parts that are Verge's own.
 
-use egui::Color32;
-use escapement_tickwave_desktop::{DAY, motion};
+use egui::{Color32, Context, Theme};
+use escapement_tickwave_desktop::{DAY, NIGHT, motion};
 
 pub use escapement_tickwave_desktop::{
-    FONT_LICENCES, Face, RADIUS, Role, face, focus_ring, install, space, text,
+    FONT_LICENCES, Face, RADIUS, Role, face, focus_ring, space, text,
 };
+
+/// Sets the project's look, with buttons that are filled where the shared one draws an outline.
+pub fn install(ctx: &Context) {
+    escapement_tickwave_desktop::install(ctx);
+    for (theme, face) in [(Theme::Light, &DAY), (Theme::Dark, &NIGHT)] {
+        ctx.style_mut_of(theme, |style| {
+            let widgets = &mut style.visuals.widgets;
+            widgets.inactive.weak_bg_fill = face.raised;
+            for on in [&mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
+                on.weak_bg_fill = face.washed(face.raised);
+            }
+        });
+    }
+}
 
 /// A status and its colours. Fault and attention are hard to tell apart by hue alone, so wherever
 /// one is drawn, words or a glyph say which.
