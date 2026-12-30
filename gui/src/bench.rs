@@ -1806,7 +1806,7 @@ impl Bench {
                 .filter(|statistics| statistics.interval == selection)
         });
         if channels.i.is_some() {
-            if let Some(cycle) = self.whole_measurements(ui, selection) {
+            if let Some(cycle) = self.whole_measurements(ui) {
                 self.show_longest(&cycle);
             }
             ui.add_space(space::S);
@@ -1925,12 +1925,8 @@ impl Bench {
     }
 
     /// The recording's own figures, beside those of the recording compared with or else of the
-    /// selection. Gives the wake-ups whose longest the user asks to see.
-    fn whole_measurements(
-        &mut self,
-        ui: &mut Ui,
-        selection: Option<Option<&Statistics>>,
-    ) -> Option<Cycle> {
+    /// selection, where that has any. Gives the wake-ups whose longest the user asks to see.
+    fn whole_measurements(&mut self, ui: &mut Ui) -> Option<Cycle> {
         let face = style::face(ui.ctx());
         let rhythm = self.rhythm();
         ui.horizontal(|ui| {
@@ -1955,18 +1951,18 @@ impl Bench {
                 label(ui, "Recording").on_hover_text("All of it, whatever the graph shows.");
                 let beside = if let Some(kept) = &self.compared {
                     label(ui, "Compared").on_hover_text(&kept.figures.about);
-                    Some(Some(kept.rhythm))
+                    Some(kept.rhythm)
                 } else {
-                    selection.map(|part| {
-                        label(ui, "Selection").on_hover_text(
-                            "Needs two whole wake-ups: one, or none, says little of how the \
-                             board goes on.",
-                        );
-                        part.and_then(|part| self.rhythm_of(part))
-                    })
+                    let part = self.selection().and_then(|part| self.rhythm_of(&part));
+                    if part.is_some() {
+                        label(ui, "Selection")
+                            .on_hover_text("From the wake-ups that are whole inside it.");
+                    }
+                    part
                 };
                 ui.end_row();
-                let rhythms: Vec<Option<Rhythm>> = std::iter::once(rhythm).chain(beside).collect();
+                let rhythms = std::iter::once(rhythm).chain(beside.map(Some));
+                let rhythms: Vec<Option<Rhythm>> = rhythms.collect();
                 label(ui, "Battery life").on_hover_text(
                     "At the average current over whole wake-up periods. A part of one at the end \
                      would count its wake-up for all of it, or miss it.",
@@ -2109,18 +2105,15 @@ impl Bench {
         })
     }
 
-    /// The rhythm of a part of the recording: nothing unless the board woke twice in it, since
-    /// one wake-up or none says little of how it goes on.
-    fn rhythm_of(&self, part: &Statistics) -> Option<Rhythm> {
-        let (whole, channels) = (self.whole.as_ref()?, self.channels.as_ref()?);
-        let found = whole.wake_ups.as_ref()?;
-        let cycle = found
-            .as_ref()
-            .and_then(|found| Cycle::over(found, &part.interval, channels.timebase))
-            .filter(|cycle| cycle.wake_ups >= 2);
+    /// The rhythm of a part of the recording: none unless the board woke twice in it, since one
+    /// wake-up says little of how it goes on.
+    fn rhythm_of(&self, part: &Range<i64>) -> Option<Rhythm> {
+        let found = self.whole.as_ref()?.wake_ups.as_ref()?.as_ref()?;
+        let cycle = Cycle::over(found, part, self.channels.as_ref()?.timebase)
+            .filter(|cycle| cycle.wake_ups >= 2)?;
         Some(Rhythm {
-            mean: cycle.and_then(|cycle| cycle.mean_amps()),
-            cycle: Some(cycle),
+            mean: cycle.mean_amps(),
+            cycle: Some(Some(cycle)),
         })
     }
 
@@ -3569,14 +3562,18 @@ mod tests {
             });
             h.step();
         };
-        // Asleep all the while, then with one wake-up, then with three.
+        // Asleep all the while, then with one wake-up: the selection has the lower table alone.
+        let tables = |h: &Harness<'_, Bench>| h.query_all_by_label("Selection").count();
         for (from, to) in [(12.1, 12.9), (12.5, 13.5)] {
             select(&mut h, from, to);
+            assert_eq!(tables(&h), 1, "from {from} s");
             for (name, words) in whole {
-                assert_eq!(row(&h, name), [words, "–"], "{name} from {from} s");
+                assert_eq!(row(&h, name), [words], "{name} from {from} s");
             }
         }
+        // With three.
         select(&mut h, 12.5, 15.5);
+        assert_eq!(tables(&h), 2);
         assert_eq!(row(&h, "Wake-ups"), ["19", "3"]);
         assert_eq!(row(&h, "Awake for"), ["30.00 ms", "30.00 ms"]);
         assert_eq!(row(&h, "Battery life"), ["15.8 days", "15.8 days"]);
