@@ -8,7 +8,7 @@ use egui::{
     Color32, CornerRadius, Frame, Margin, ScrollArea, Stroke, Ui, ViewportCommand, pos2, vec2,
 };
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{FaceChoice, KeptFace, NIGHT, Pending, motion};
+use escapement_tickwave_desktop::{KeptFace, NIGHT, Pending, motion};
 use escapement_verge_probe::board::Board;
 use escapement_verge_probe::cache::Cache;
 use escapement_verge_probe::detect::{DENIED, Firmware, Guess, Hardware, Jumpered, State};
@@ -570,11 +570,7 @@ pub(crate) fn answers(ui: &mut Ui, confirm: &str, fill: Fill, narrow: bool) -> O
 
 /// One of a row of choices, the chosen one an ink fill with page text.
 pub(crate) fn choice_button(face: &Face, words: &str, chosen: bool) -> egui::Button<'static> {
-    choice_of(face, text(Role::Action, words), chosen)
-}
-
-fn choice_of(face: &Face, words: egui::RichText, chosen: bool) -> egui::Button<'static> {
-    let button = egui::Button::new(words).selected(chosen);
+    let button = egui::Button::new(text(Role::Action, words)).selected(chosen);
     if chosen {
         button.stroke(Stroke::new(1.0, face.ink))
     } else {
@@ -1452,23 +1448,7 @@ impl VergeApp {
                 self.backend.send(Request::Release(self.tag.clone()));
             }
             ui.add_space(space::M);
-            // A setting, not an action: small, and joined into one control so the strip still
-            // fits the narrowest window.
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.x = -1.0;
-                ui.spacing_mut().button_padding = vec2(space::S, space::XS);
-                for (choice, words) in FaceChoice::ALL {
-                    let chosen = self.kept_face.choice() == choice;
-                    let mut response = ui.add(choice_of(face, text(Role::Label, words), chosen));
-                    if choice == FaceChoice::Desktop {
-                        response = response.on_hover_text("Day or night as the desktop is set.");
-                    }
-                    if response.clicked() && !chosen {
-                        self.kept_face.choose(choice);
-                        ui.ctx().request_repaint();
-                    }
-                }
-            });
+            self.kept_face.switch(ui, face.surface);
             ui.add_space(space::M);
             if outline(ui, "About", true).clicked() {
                 self.about_open = true;

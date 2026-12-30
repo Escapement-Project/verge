@@ -4,8 +4,10 @@ The desktop app, verge-gui, does what the `verge` command does, in a window. It 
 download ([Install Verge](getting-started.md#download-verge)).
 
 It has three views, picked at the top: **Probes** updates a probe, **Batch** updates many, and
-**Bench** has the pins, the Pro's supply and the measurements. Day, Night and Desktop at the top
-right set how it looks.
+**Bench** has the pins, the Pro's supply and the measurements.
+
+The app looks light or dark as your desktop does. The switch at the top right changes that. Switch
+back to what your desktop has, and the app follows it again.
 
 ## Probes
 

@@ -4384,10 +4384,8 @@ fn tab_goes_through_the_window_in_order() {
             .unwrap_or_else(|| panic!("{label} in {order:?}"))
     };
     assert_eq!(
-        &order[..8],
-        [
-            "Probes", "Batch", "Bench", "Rescan", "Desktop", "Day", "Night", "About"
-        ]
+        &order[..6],
+        ["Probes", "Batch", "Bench", "Rescan", "Night", "About"]
     );
     assert!(at("Update to v0.3.0") < at("Show"), "{order:?}");
     assert_eq!(order.last().map(String::as_str), Some("Show"), "{order:?}");
@@ -4412,7 +4410,7 @@ fn kept_app(path: &Path) -> VergeApp {
 }
 
 /// A face the user picks is worn at once and is the next window's, whatever the desktop says.
-/// Desktop hands the face back to the desktop.
+/// Switching to the face the desktop wears hands it back to the desktop.
 #[test]
 fn a_chosen_face_is_worn_and_kept() {
     let dir = tempfile::tempdir().unwrap();
@@ -4424,7 +4422,7 @@ fn a_chosen_face_is_worn_and_kept() {
         egui::Theme::Dark,
         "the harness starts at night"
     );
-    press(&mut h, "Day");
+    press_as(&mut h, Role::Switch, "Night");
     h.run_steps(2);
     assert_eq!(h.ctx.theme(), egui::Theme::Light);
 
@@ -4433,7 +4431,7 @@ fn a_chosen_face_is_worn_and_kept() {
     next.run_steps(2);
     assert_eq!(next.ctx.theme(), egui::Theme::Light);
 
-    press(&mut next, "Desktop");
+    press_as(&mut next, Role::Switch, "Night");
     next.run_steps(2);
     assert_eq!(next.ctx.theme(), egui::Theme::Dark);
     set_desktop_face(&next.ctx, Some(egui::Theme::Light));

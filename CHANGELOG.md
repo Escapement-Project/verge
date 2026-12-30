@@ -45,6 +45,8 @@ compatibility.
 - In verge-gui the figures come before calibration and the pins, and the list of recordings is under
   the graph. Start recording starts at the first press. What it does to the probe is written below
   it.
+- verge-gui has one switch for day and night, in place of Day, Night and Desktop. It follows your
+  desktop until you press it, and again once you switch back to what the desktop has.
 - `verge update` asks once, before it downloads anything. It asked again before the flash, and still
   does if the probe can't say which board it is.
 - `verge batch` counts each probe once. It ends with status 1 and names the probes if any was skipped,
