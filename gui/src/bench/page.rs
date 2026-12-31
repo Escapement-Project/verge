@@ -138,7 +138,7 @@ struct Small {
 enum SmallDrawn {
     /// The least and the greatest current in each column, of its peak.
     Current(Vec<(f32, f32)>),
-    Pins(SmallRecording),
+    Pins(Box<SmallRecording>),
 }
 
 impl Small {
@@ -149,7 +149,8 @@ impl Small {
         let (whole, channels) = (r.extent()?, Channels::read(&r));
         let seconds = channels.seconds(whole.end - whole.start);
         let Some(i) = channels.i else {
-            let drawn = SmallDrawn::Pins(SmallRecording::read(&r, columns, &never).ok()??);
+            let small = SmallRecording::read(&r, columns, &never).ok()??;
+            let drawn = SmallDrawn::Pins(Box::new(small));
             return Some(Self { seconds, drawn });
         };
         let mut query = Query::new(whole.clone(), columns.into());
