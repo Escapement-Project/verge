@@ -96,7 +96,7 @@ The average is what decides the battery's life, and the other lines show where i
 board draws only 38 µA asleep. But every two seconds it wakes for 52 ms, and that's most of the 265
 µA. A real battery lasts somewhat less, because it also loses charge by itself.
 
-The [desktop app](desktop-app.md#wake-ups-and-battery-life) gives the same figures beside the graph.
+The [desktop app](desktop-app.md#wake-ups-and-battery-life) gives the same figures under the graph.
 
 ## Before you trust a sleep reading
 

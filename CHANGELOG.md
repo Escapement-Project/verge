@@ -22,36 +22,42 @@ compatibility.
   when it comes back.
 - `verge update` and verge-gui's Probes page say when an update replaces NXP's firmware, how to go
   back, and that the serial number changes.
-- In verge-gui a selection has flags at its ends, A and B. Drag one to move that end. Over a pin's row
-  an end snaps to a change close by, so you can measure a pulse exactly.
+- In verge-gui you measure between two flags, A and B. Click where the interval starts and where it
+  ends, or hold Shift and drag, and drag a flag to move it. Over a pin's row it snaps to a change
+  close by, so you can measure a pulse exactly.
+- verge-gui's graph can show the current, the voltage and the power at the same time.
+- verge-gui lists the recordings on your computer with their length and a small picture of each.
+- A recording of the DIO pins alone says in verge-gui how often each pin changed.
 
 ### Changed
 
 - `verge energy record` and `watch` refuse `--rate` and `--range` while a capture runs. The capture
   keeps its own, so the recording had another rate than you asked for, and only `--range` was
   mentioned.
+- Bench in verge-gui has a new layout. The graph has the whole width of the window, with a strip
+  over it that shows all of the recording in small, and buttons that go back to what you saw before.
+  The figures are a table under the graph, and what the probe does is along the bottom.
+- Record in verge-gui starts at the first press. What it does to the probe is written where you set
+  the rate.
 - verge-gui works out battery life and wake-ups from the whole recording, whatever part of it the
-  graph shows or you select. They used to change with the zoom. A selection has its own if the board
-  wakes twice in it.
-- The average of a recording covers whole wake-up periods, in `verge` and verge-gui. A recording that
-  stopped partway through one counted a wake-up too many or too few, which moved the battery life.
-- `verge batch` and verge-gui's Batch page say before they start that NXP's firmware is replaced, how
-  to go back, and that serial numbers change.
-- Compare in verge-gui sets whole recordings against each other, with the sleep, wake-ups and battery
-  life of both side by side.
-- verge-gui shows the current asleep and awake, and the longest wake-up. "Show the longest" goes to
-  it.
-- verge-gui opens a recording whole. All, beside 1s, 10s and 60s, goes back to that.
-- In verge-gui the figures come before calibration and the pins, and the list of recordings is under
-  the graph. Start recording starts at the first press. What it does to the probe is written below
-  it.
+  graph shows. They used to change with the zoom. The stretch between A and B has its own if the
+  board wakes twice in it.
+- The average of a recording covers whole wake-up periods, in `verge` and verge-gui. A recording
+  that stopped partway through one counted a wake-up too many or too few, which moved the battery
+  life.
+- `verge batch` and verge-gui's Batch page say before they start that NXP's firmware is replaced,
+  how to go back, and that serial numbers change.
+- Compare in verge-gui sets whole recordings against each other, with the sleep, wake-ups and
+  battery life of both.
+- verge-gui shows the current asleep and awake, and the longest wake-up. Press its time to go to it.
+- verge-gui opens a recording whole.
 - verge-gui has one switch for day and night, in place of Day, Night and Desktop. It follows your
   desktop until you press it, and again once you switch back to what the desktop has.
 - Buttons in verge-gui are filled, so they stand out from the text around them.
 - `verge update` asks once, before it downloads anything. It asked again before the flash, and still
   does if the probe can't say which board it is.
-- `verge batch` counts each probe once. It ends with status 1 and names the probes if any was skipped,
-  failed or still has its jumper to come off. The record names the image that was flashed.
+- `verge batch` counts each probe once. It ends with status 1 and names the probes if any was
+  skipped, failed or still has its jumper to come off. The record names the image that was flashed.
 - verge-gui's button says "Install Verge v0.3.0" over NXP's firmware, and "Go back to v0.3.0" on a
   probe with a newer build. A batch says "Up to date" for a probe that already runs the image.
 - When a flash fails, `verge` starts with how to flash the probe again. `verge list` names the
@@ -64,19 +70,19 @@ compatibility.
 - A program for your own board is refused in plain words, with what to load it with. It was refused
   with addresses.
 - After a flash with the jumper fitted, verge-gui gives the same steps as before it.
-- Files saved or exported from verge-gui always have their ending. On Linux a recording saved without
-  one couldn't be opened again. The dialogs suggest a name, with the selection's times in it.
+- Files saved or exported from verge-gui always have their ending. On Linux a recording saved
+  without one couldn't be opened again. The dialogs suggest a name, with the times of A and B in it.
 - Exporting over a file you chose to replace works. It said the file existed.
 - `verge energy record` fails if the voltage was 0 V from start to end, and says so if the Pro's
   supply is off. It used to report 0 J and succeed. `watch` says it on the screen, and verge-gui
   over the graph.
-- `verge energy record` and `verge dio record` fail if the recording ended early, because the capture
-  failed or another program ended it. They said so and exited with 0.
+- `verge energy record` and `verge dio record` fail if the recording ended early, because the
+  capture failed or another program ended it. They said so and exited with 0.
 - `verge energy latest` and `total` fail if there is no capture to read.
 - Opening a recording in verge-gui while `verge`, or a second window, was still recording it cut the
   recording short, and nothing said so. verge-gui now leaves the file alone and tells you.
 - verge-gui leaves no empty band over the graph of a recording without markers.
-- The log's button in verge-gui is no longer cut off at the window's bottom edge.
+- The log in verge-gui opens from the top of the window. Its button was cut off at the bottom edge.
 
 ## [0.5.0] - 2026-12-25
 
