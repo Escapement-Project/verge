@@ -523,7 +523,7 @@ pub(crate) fn filled(ui: &mut Ui, words: &str, fill: Fill) -> egui::Response {
 }
 
 /// On the first frame `response` shows, gives it the keyboard's focus and scrolls it into sight.
-fn opened(ui: &Ui, response: &egui::Response) {
+pub(crate) fn opened(ui: &Ui, response: &egui::Response) {
     let id = response.id.with("shown");
     let frame = ui.ctx().cumulative_frame_nr();
     let last = ui.data(|d| d.get_temp::<u64>(id));

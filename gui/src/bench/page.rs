@@ -1445,9 +1445,7 @@ fn ask(ui: &Ui, title: &str, words: &str, yes: &str) -> Option<bool> {
             modal::buttons(ui, &["Back", yes], |ui| {
                 let back = ui.button("Back").clicked();
                 let yes = modal::primary(ui, &p, true, yes);
-                if ui.memory(|m| m.focused().is_none()) {
-                    yes.request_focus();
-                }
+                crate::app::opened(ui, &yes);
                 match (yes.clicked(), back) {
                     (true, _) => Some(true),
                     (_, true) => Some(false),
