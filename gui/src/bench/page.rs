@@ -8,7 +8,7 @@ use super::*;
 use egui::{Rect, Response, Sense, TextWrapMode, UiBuilder, WidgetInfo, pos2};
 use escapement_tickwave_egui::icons::Mark;
 use escapement_tickwave_egui::sheet::{self, Entry, Sheet, Stands};
-use escapement_tickwave_egui::view::{Cache, Drawn, Query};
+use escapement_tickwave_egui::view::Cache;
 use escapement_tickwave_egui::{
     CursorTool, CursorTools, Goes, Overview, SmallRecording, TraceState,
 };
@@ -86,16 +86,10 @@ impl Default for Page {
     }
 }
 
-/// A recording as a list has it.
+/// A recording as a list has it: its current, or its pins where it has no current.
 struct Small {
     seconds: f64,
-    drawn: SmallDrawn,
-}
-
-enum SmallDrawn {
-    /// The least and the greatest current in each column, of its peak.
-    Current(Vec<(f32, f32)>),
-    Pins(Box<SmallRecording>),
+    drawn: SmallRecording,
 }
 
 impl Small {
@@ -105,37 +99,12 @@ impl Small {
         let r = Recording::open(file, Cache::new(1 << 22)).ok()?;
         let (whole, channels) = (r.extent()?, Channels::read(&r));
         let seconds = channels.seconds(whole.end - whole.start);
-        let Some(i) = channels.i else {
-            let small = SmallRecording::read(&r, columns, &never).ok()??;
-            let drawn = SmallDrawn::Pins(Box::new(small));
-            return Some(Self { seconds, drawn });
+        let drawn = match channels.i {
+            Some(i) => SmallRecording::of(&r, &[i], columns, &never),
+            None => SmallRecording::read(&r, columns, &never),
         };
-        let mut query = Query::new(whole.clone(), columns.into());
-        query.channels = vec![i];
-        let answer = r.query(&query, &never).ok()?;
-        let Drawn::Analog { columns, .. } = answer.channels.first()? else {
-            return None;
-        };
-        let at = answer.grid.columns_over(whole.start, whole.end);
-        let peak = columns.max[at.clone()].iter().copied().fold(0.0, f64::max);
-        let of = |amps: f64| (amps / peak.max(f64::MIN_POSITIVE)).clamp(0.0, 1.0) as f32;
-        let ends = columns.min[at.clone()].iter().zip(&columns.max[at]);
-        let drawn = SmallDrawn::Current(ends.map(|(&a, &b)| (of(a), of(b))).collect());
+        let drawn = drawn.ok()??;
         Some(Self { seconds, drawn })
-    }
-
-    fn paint(&mut self, ui: &Ui, at: Rect, p: &Palette) {
-        let columns = match &mut self.drawn {
-            SmallDrawn::Current(columns) => columns,
-            SmallDrawn::Pins(small) => return small.paint(ui, at, p),
-        };
-        let ink = Stroke::new(1.0, p.trace.unwrap_or(p.ink));
-        let y = |of: f32| at.bottom() - 0.5 - of * (at.height() - 1.0);
-        let each = at.width() / columns.len().max(1) as f32;
-        for (k, &(least, most)) in columns.iter().enumerate() {
-            let x = at.left() + (k as f32 + 0.5) * each;
-            ui.painter().vline(x, y(most)..=y(least) + 0.5, ink);
-        }
     }
 }
 
@@ -1112,7 +1081,7 @@ impl Bench {
             ui.painter().galley(at, words, face.ink);
             let at = Rect::from_min_max(pos2(rect.right() - drawn, rect.top()), rect.max);
             if let Some(small) = small {
-                small.paint(ui, at.shrink2(vec2(0.0, 8.0)), p);
+                small.drawn.paint(ui, at.shrink2(vec2(0.0, 6.0)), p);
             }
             let by = by.on_hover_text(path.display().to_string());
             by.widget_info(|| WidgetInfo::labeled(egui::Role::Button, idle, &*name));
@@ -1221,7 +1190,7 @@ impl Bench {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             for path in new {
-                let small = Small::read(&path, DRAWN as u16);
+                let small = Small::read(&path, 2 * DRAWN as u16);
                 if send.send((path, small)).is_err() {
                     return;
                 }
