@@ -589,6 +589,27 @@ fn tab(ui: &mut Ui, words: &str, shows: bool, enabled: bool) -> egui::Response {
     response
 }
 
+/// Lays out `add` up to the right edge, still from left to right, so that Tab goes through it as it
+/// reads. How wide it is comes from the frame before. Gives where it stands.
+pub(crate) fn at_the_end(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> egui::Rect {
+    let id = ui.scope_id().with("at the end");
+    let wide = ui.data(|d| d.get_temp::<f32>(id));
+    let room = ui.available_rect_before_wrap();
+    let left = (room.right() - wide.unwrap_or(0.0)).max(room.left());
+    // As much room as there is, not as much as it took: what is cut short there can grow again.
+    let max = egui::Rect::from_min_size(pos2(left, room.top()), room.size());
+    let across = egui::Layout::left_to_right(egui::Align::Center);
+    let mut end = ui.new_child(egui::UiBuilder::new().max_rect(max).layout(across));
+    add(&mut end);
+    let took = end.min_rect().width();
+    if wide.is_none_or(|wide| (wide - took).abs() > 0.5) {
+        ui.data_mut(|d| d.insert_temp(id, took));
+        ui.ctx()
+            .request_discard("what stands at the end took another width");
+    }
+    end.min_rect()
+}
+
 /// A button with no edge until the pointer is on it.
 fn quiet_button(ui: &mut Ui, words: &str, enabled: bool) -> egui::Response {
     let ink = style::face(ui.ctx()).ink_2;
@@ -1401,20 +1422,8 @@ impl VergeApp {
                 }
                 response.on_disabled_hover_text("Wait for what is running to finish.");
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let end = at_the_end(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = space::S;
-                if quiet_button(ui, "About", true).clicked() {
-                    self.about_open = true;
-                }
-                self.log_button(ui);
-                self.kept_face.switch(ui, face.surface);
-                if let Some(scenario) = &self.config.simulated {
-                    ui.add_space(space::S);
-                    ui.label(
-                        text(Role::Label, format!("Simulated bench: {scenario}"))
-                            .color(face.attention_ink),
-                    );
-                }
                 if self.view != View::Bench {
                     let rescan = quiet_button(ui, "Rescan", idle && self.worker_error.is_none());
                     if !idle {
@@ -1424,28 +1433,23 @@ impl VergeApp {
                         self.rescan();
                         self.backend.send(Request::Release(self.tag.clone()));
                     }
-                    let (words, tag) = match &self.release {
-                        None => ("Looking up a release", ""),
-                        Some(Ok(release)) if self.tag.is_some() => ("Release", &*release.tag),
-                        Some(Ok(release)) => ("Newest", &*release.tag),
-                        Some(Err(_)) => ("No release found", ""),
-                    };
-                    // In a small window it gives way to the pages' names.
-                    let tag = egui::RichText::from(text(Role::Code, tag).color(face.ink));
-                    let words = text(Role::Label, words).color(face.ink_2);
-                    let wide = |rich: &egui::RichText| {
-                        let extend = Some(egui::TextWrapMode::Extend);
-                        let rich = egui::WidgetText::from(rich.clone());
-                        rich.into_galley(ui, extend, f32::INFINITY, egui::TextStyle::Body)
-                            .size()
-                            .x
-                    };
-                    if wide(&tag) + wide(&words) + space::M < ui.available_width() {
-                        ui.label(tag);
-                        ui.label(words).on_hover_text(self.config.repo.to_string());
-                    }
+                }
+                if let Some(scenario) = &self.config.simulated {
+                    ui.label(
+                        text(Role::Label, format!("Simulated bench: {scenario}"))
+                            .color(face.attention_ink),
+                    );
+                    ui.add_space(space::S);
+                }
+                self.kept_face.switch(ui, face.surface);
+                self.log_button(ui);
+                if quiet_button(ui, "About", true).clicked() {
+                    self.about_open = true;
                 }
             });
+            if self.view != View::Bench {
+                self.release_line(ui, end.left() - space::M);
+            }
         });
         if let Some(error) = &self.worker_error {
             edged(ui, Status::Fault, error);
@@ -2402,6 +2406,33 @@ impl VergeApp {
         }
     }
 
+    /// Which release there is, up to `right`; nothing where the window is too small for it.
+    fn release_line(&self, ui: &mut Ui, right: f32) {
+        let face = style::face(ui.ctx());
+        let (words, tag) = match &self.release {
+            None => ("Looking up a release", ""),
+            Some(Ok(release)) if self.tag.is_some() => ("Release ", &*release.tag),
+            Some(Ok(release)) => ("Newest ", &*release.tag),
+            Some(Err(_)) => ("No release found", ""),
+        };
+        let mut line = egui::text::LayoutJob::default();
+        for rich in [
+            text(Role::Label, words).color(face.ink_2),
+            text(Role::Code, tag).color(face.ink),
+        ] {
+            let font = egui::FontSelection::Default;
+            rich.append_to(&mut line, ui.style(), font, egui::Align::Center);
+        }
+        let line = ui.ctx().fonts_mut(|fonts| fonts.layout_job(line));
+        let left = right - line.size().x;
+        if left > ui.cursor().left() {
+            let row = ui.max_rect();
+            let at = egui::Rect::from_x_y_ranges(left..=right, row.y_range());
+            ui.put(at, egui::Label::new(line))
+                .on_hover_text(self.config.repo.to_string());
+        }
+    }
+
     /// Opens the log and shuts it. It says so where there is something to look at.
     fn log_button(&mut self, ui: &mut Ui) {
         let face = style::face(ui.ctx());
@@ -2416,18 +2447,21 @@ impl VergeApp {
             let at = button.rect.right_top() + vec2(-4.0, 7.0);
             ui.painter().circle_filled(at, 3.0, ink);
         }
-        let says = format!(
-            "{}, {}",
-            plural(warnings, "warning"),
-            plural(errors, "error")
-        );
+        let says = [plural(warnings, "warning"), plural(errors, "error")].join(", ");
+        button.widget_info(|| {
+            let name = match warnings + errors {
+                0 => "Log".to_owned(),
+                _ => format!("Log, {says}"),
+            };
+            egui::WidgetInfo::labeled(egui::Role::Button, true, name)
+        });
         if button.on_hover_text(says).clicked() {
             self.log_open = !self.log_open;
         }
     }
 
     fn log_drawer(&mut self, ui: &mut Ui) {
-        let (lines, warnings, errors) = self.log.tail(if self.log_open { 400 } else { 1 });
+        let (lines, warnings, errors) = self.log.tail(400);
         let face = style::face(ui.ctx());
         let level_color = |level: tracing::Level| match level {
             tracing::Level::ERROR => face.fault_ink,
@@ -2438,73 +2472,40 @@ impl VergeApp {
         // The bar first: the drawer is laid from the bottom up. As tall as its buttons, which would
         // hang below the window from a shorter one.
         let row = ui.text_style_height(&Role::Action.style()) + 2.0 * ui.spacing().button_padding.y;
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), row),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                label(ui, "Log");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if outline(ui, if self.log_open { "Hide" } else { "Show" }, true).clicked() {
-                        self.log_open = !self.log_open;
-                    }
-                    if self.log_open
-                        && outline(ui, "Copy", true)
-                            .on_hover_text("Copies every line the log keeps, with its time.")
-                            .clicked()
-                    {
-                        ui.ctx().copy_text(self.log.text());
-                    }
-                    ui.label(
-                        text(
-                            Role::Label,
-                            format!(
-                                "{} · {}",
-                                plural(warnings, "warning"),
-                                plural(errors, "error")
-                            ),
-                        )
-                        .color(face.ink_2),
-                    );
-                    if !self.log_open
-                        && let Some(line) = lines.last()
-                    {
-                        ui.add(
-                            egui::Label::new(
-                                text(Role::Code, line.to_string()).color(level_color(line.level)),
-                            )
-                            .truncate(),
-                        );
+        let across = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), row), across, |ui| {
+            label(ui, "Log");
+            at_the_end(ui, |ui| {
+                let counts = [plural(warnings, "warning"), plural(errors, "error")];
+                label(ui, &counts.join(" · "));
+                let copy = outline(ui, "Copy", true)
+                    .on_hover_text("Copies every line the log keeps, with its time.");
+                if copy.clicked() {
+                    ui.ctx().copy_text(self.log.text());
+                }
+                if outline(ui, "Hide", true).clicked() {
+                    self.log_open = false;
+                }
+            });
+        });
+        // As tall as its lines, up to `LOG_LINES`, in which it scrolls.
+        let row = ui.text_style_height(&Role::Code.style()) + ui.spacing().item_spacing.y;
+        let height = (lines.len().max(1) as f32 * row).min(LOG_LINES);
+        let down = egui::Layout::top_down(egui::Align::Min);
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), height), down, |ui| {
+            ScrollArea::vertical()
+                .id_salt("log-lines")
+                .max_height(height)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for line in &lines {
+                        let ink = level_color(line.level);
+                        let words = text(Role::Code, line.to_string()).color(ink);
+                        ui.add(egui::Label::new(words).selectable(true));
                     }
                 });
-            },
-        );
-        if self.log_open {
-            // As tall as its lines, up to `LOG_LINES`, in which it scrolls.
-            let row = ui.text_style_height(&Role::Code.style()) + ui.spacing().item_spacing.y;
-            let height = (lines.len().max(1) as f32 * row).min(LOG_LINES);
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ScrollArea::vertical()
-                        .id_salt("log-lines")
-                        .max_height(height)
-                        .stick_to_bottom(true)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            for line in &lines {
-                                ui.add(
-                                    egui::Label::new(
-                                        text(Role::Code, line.to_string())
-                                            .color(level_color(line.level)),
-                                    )
-                                    .selectable(true),
-                                );
-                            }
-                        });
-                },
-            );
-        }
+        });
     }
 }
 

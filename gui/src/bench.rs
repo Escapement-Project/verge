@@ -2636,6 +2636,7 @@ mod tests {
     #[test]
     fn a_rows_scale_stays_while_others_come_and_go() {
         use escapement_tickwave_egui::Y;
+        const VOLTAGE: &str = "Voltage, At the board, where the probe measures it.";
         let dir = tempfile::tempdir().unwrap();
         let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
         let channels = h.state().channels.as_ref().unwrap();
@@ -2647,18 +2648,18 @@ mod tests {
         assert_eq!(drawn(&h), [i]);
         // Its columns have the same names.
         click(&mut h, "Figures");
-        choose(&mut h, "Row", "Power");
+        choose(&mut h, "Row", "Power, Current times voltage.");
         assert_eq!(drawn(&h), [i, p]);
         let held = Y::Fixed {
             low: 0.0,
             high: 0.1,
         };
         h.state_mut().page.traces[1].y = held;
-        click(&mut h, "Voltage");
+        click(&mut h, VOLTAGE);
         h.step();
         assert_eq!(drawn(&h), [i, v, p]);
         assert_eq!(h.state().page.traces[2].y, held);
-        click(&mut h, "Voltage");
+        click(&mut h, VOLTAGE);
         h.step();
         assert_eq!(drawn(&h), [i, p]);
         assert_eq!(h.state().page.traces[1].y, held);

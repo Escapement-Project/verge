@@ -176,6 +176,45 @@ fn press_as(h: &mut Harness<'_, VergeApp>, role: Role, label: &str) {
     h.step();
 }
 
+/// Opens Bench, and waits for its probe.
+fn open_bench(h: &mut Harness<'_, VergeApp>) {
+    until(h, "Update to v0.3.0");
+    press(h, "Bench");
+    until(h, "Pins");
+}
+
+/// Waits until the target's supply is on, or off.
+fn until_supply(h: &mut Harness<'_, VergeApp>, on: bool) {
+    let on = egui::accesskit::Toggled::from(on);
+    for _ in 0..1000 {
+        h.step();
+        let supply = h.query_by_role_and_label(Role::Switch, "Target supply");
+        if supply.is_some_and(|node| node.accesskit_node().toggled() == Some(on)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the supply isn't {on:?} after 1000 frames");
+}
+
+/// How many pins have a switch, as those that drive do.
+fn driving(h: &Harness<'_, VergeApp>) -> usize {
+    let switches = h.query_all_by_role(Role::Switch);
+    let named = switches.filter_map(|node| node.accesskit_node().label());
+    named.filter(|name| name.starts_with("DIO")).count()
+}
+
+fn until_driving(h: &mut Harness<'_, VergeApp>, pins: usize) {
+    for _ in 0..400 {
+        h.step();
+        if driving(h) == pins {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("{} pins drive after 400 frames, not {pins}", driving(h));
+}
+
 #[test]
 fn about_gives_the_version_and_the_licences() {
     let mut h = harness(sim_app(SimBus::scenario("bench").unwrap(), vec![]));
@@ -189,7 +228,7 @@ fn about_gives_the_version_and_the_licences() {
     h.get_by_label_contains("Creative Commons Attribution 4.0 International Public License");
 }
 
-/// With the supply off, Start recording gives a flat 0 A. The window says why while there is still
+/// With the supply off, a recording gives a flat 0 A. The window says why while there is still
 /// time to turn it on.
 #[test]
 fn a_recording_with_the_supply_off_says_so() {
@@ -197,19 +236,17 @@ fn a_recording_with_the_supply_off_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let bus = SimBus::scenario("ours-pro").unwrap().paced(1.0);
     let mut h = harness(window_on(bus, dir.path().to_owned(), false));
-    until(&mut h, "Bench");
-    press(&mut h, "Bench");
-    until(&mut h, "Start recording");
+    open_bench(&mut h);
     assert!(h.query_by_label_contains(NOTHING).is_none());
-    press(&mut h, "Start recording");
+    press(&mut h, "Record");
     until_contains(&mut h, NOTHING);
-    h.get_by_label_contains("Turn it on under Target supply, then record again");
-    press(&mut h, "Turn on");
+    h.get_by_label_contains("Turn on Supply below, then record again");
+    press(&mut h, "Target supply");
     for _ in 0..1000 {
         h.step();
         if h.query_by_label_contains(NOTHING).is_none() {
-            press(&mut h, "Stop recording");
-            until(&mut h, "Start recording");
+            press(&mut h, "Stop");
+            until(&mut h, "Record");
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -3082,36 +3119,27 @@ fn a_failed_copy_that_cannot_be_deleted_is_left_to_the_user() {
 
 #[test]
 fn bench_supply_controls_use_aux_and_confirm_during_capture() {
+    const ASKS: &str = "Turn off the target's supply?";
     let mut h = harness(sim_app(
         SimBus::scenario("ours-pro-energy").unwrap(),
         vec![],
     ));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "Record running capture");
-    until(&mut h, "DIO0–2 output");
+    open_bench(&mut h);
+    until(&mut h, "Record what is running");
     // A capture started before the GUI connected still requires confirmation.
-    if h.query_by_label("Turn on").is_some() {
-        press(&mut h, "Turn on");
-        until(&mut h, "Turn off");
-    }
-    press(&mut h, "Turn off");
-    until_contains(&mut h, "Turn off the target supply?");
+    until_supply(&mut h, true);
+    press(&mut h, "Target supply");
+    until(&mut h, ASKS);
     press(&mut h, "Back");
-    for _ in 0..10 {
-        h.step();
-    }
-    assert!(
-        h.query_by_label_contains("Turn off the target supply?")
-            .is_none()
-    );
-    assert!(h.query_by_label("Turn off").is_some());
+    h.run_steps(10);
+    assert!(h.query_by_label(ASKS).is_none());
+    until_supply(&mut h, true);
+    press(&mut h, "Target supply");
+    until(&mut h, ASKS);
     press(&mut h, "Turn off");
-    until_contains(&mut h, "Turn off the target supply?");
-    press(&mut h, "Turn off");
-    until(&mut h, "Turn on");
-    press(&mut h, "Turn on");
-    until(&mut h, "Turn off");
+    until_supply(&mut h, false);
+    press(&mut h, "Target supply");
+    until_supply(&mut h, true);
 }
 
 #[test]
@@ -3121,23 +3149,19 @@ fn bench_dio_explains_each_unavailable_state() {
         ("ours-pro-j15", "take J15 off"),
         (
             "ours-pro-aux-taken",
-            "Close the program holding it and reconnect.",
+            "in use by another program. Close that program, then reconnect.",
         ),
     ] {
         let mut h = harness(sim_app(SimBus::scenario(scenario).unwrap(), vec![]));
-        until(&mut h, "Update to v0.3.0");
-        press(&mut h, "Bench");
-        for _ in 0..400 {
-            h.step();
-            if h.query_all_by_label_contains(reason).next().is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
+        if scenario == "ours-pro-aux-taken" {
+            // Nothing of it can be used, so Bench says so in place of its controls.
+            until(&mut h, "Update to v0.3.0");
+            press(&mut h, "Bench");
+        } else {
+            open_bench(&mut h);
+            press(&mut h, "Pins");
         }
-        assert!(
-            h.query_all_by_label_contains(reason).next().is_some(),
-            "{scenario}"
-        );
+        until_contains(&mut h, reason);
         assert!(h.query_by_label("DIO0–2 output").is_none());
     }
 }
@@ -3148,34 +3172,21 @@ fn bench_dio_explains_each_unavailable_state() {
 fn bench_drives_a_standalone_units_dio_pins() {
     let bus = SimBus::scenario("ours-plain").unwrap();
     let mut h = harness(sim_app(bus.clone(), vec![]));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "DIO3 output");
-    for pin in 0..4 {
-        assert!(h.query_by_label(&format!("DIO{pin} input")).is_some());
-    }
-    for absent in [
-        "Turn on",
-        "Turn off",
-        "Record running capture",
-        "Auto range",
-    ] {
+    open_bench(&mut h);
+    h.get_by_label("Record");
+    h.get_by_label_contains("A standalone MCU-Link records its DIO pins.");
+    for absent in ["Target supply", "How to record"] {
         assert!(h.query_by_label(absent).is_none(), "{absent}");
     }
-    h.get_by_label("Start recording");
-    press(&mut h, "DIO1 output");
-    until_contains(&mut h, "Drive DIO1? ");
-    until_contains(&mut h, "driving this pin. ");
-    until_contains(&mut h, "J8 drives 3.3 V");
-    press(&mut h, "Drive DIO1");
-    for _ in 0..400 {
-        h.step();
-        if h.query_all_by_label("Set high").count() == 1 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
+    press(&mut h, "Pins");
+    for pin in 0..4 {
+        h.get_by_label(&format!("DIO{pin} input"));
     }
-    assert_eq!(h.query_all_by_label("Set high").count(), 1);
+    press(&mut h, "DIO1 output");
+    until(&mut h, "Drive DIO1?");
+    h.get_by_label_contains("J8 drives 3.3 V");
+    press(&mut h, "Drive DIO1");
+    until_driving(&mut h, 1);
     let log = bus.log();
     assert!(log.iter().any(|s| s.contains("AUX 8e020200")));
     // Opening Aux ends any stream the last program left, `0x90` mode 7, on every board.
@@ -3186,43 +3197,37 @@ fn bench_drives_a_standalone_units_dio_pins() {
     );
 }
 
-/// With no recording open, the graph offers a trace to choose, and Fit Y, only where the probe
-/// captures energy: a standalone MCU-Link has none to draw.
+/// A probe that measures no current says so, and offers nothing that is about one.
 #[test]
-fn bench_offers_a_trace_only_where_the_probe_captures_energy() {
+fn bench_says_which_probe_measures_current() {
     let mut h = harness(sim_app(SimBus::scenario("ours-plain").unwrap(), vec![]));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "DIO3 output");
-    for absent in ["Current", "Voltage", "Power", "Fit Y"] {
-        assert!(h.query_by_label(absent).is_none(), "{absent}");
-    }
+    open_bench(&mut h);
+    h.get_by_label_contains("Measuring current and powering your board need a Pro.");
+    h.get_by_label("Press Record, and what the pins do shows here as it comes in.");
     let mut h = harness(sim_app(SimBus::scenario("ours-pro").unwrap(), vec![]));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "Fit Y");
-    for present in ["Current", "Voltage", "Power"] {
-        assert!(h.query_all_by_label(present).count() > 0, "{present}");
-    }
+    open_bench(&mut h);
+    h.get_by_label("Press Record, and what your board draws shows here as it comes in.");
+    assert!(h.query_by_label_contains("need a Pro").is_none());
 }
 
 /// A Pro without its energy circuit and with J15 fitted still switches its target supply, and its
-/// DIO panel says why it has no pins.
+/// pins' sheet says why it has none.
 #[test]
 fn bench_switches_the_supply_of_a_pro_without_its_energy_circuit_or_dio() {
     let bus = SimBus::scenario("ours-pro-unfitted-j15").unwrap();
     let mut h = harness(sim_app(bus.clone(), vec![]));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "Turn on");
-    until_contains(&mut h, "take J15 off");
-    // The reason reads as a sentence, as the panel's other text does.
+    open_bench(&mut h);
+    press(&mut h, "Pins");
+    // The reason reads as a sentence, as the window's other text does.
     h.get_by_label(
-        "CJ3E7A91C2 has DIO disabled: take J15 off, then unplug the probe and plug it back in.",
+        "CJ3E7A91C2 has DIO disabled: take J15 off, then unplug the probe and plug it back in. A \
+         recording has none either.",
     );
     assert!(h.query_by_label_contains("output").is_none());
-    press(&mut h, "Turn on");
-    until(&mut h, "Turn off");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    press(&mut h, "Target supply");
+    until_supply(&mut h, true);
 }
 
 /// A Pro without its energy circuit switches its target supply and drives its DIO pins as `verge
@@ -3242,66 +3247,46 @@ fn bench_drives_a_pro_without_its_energy_circuits_supply_and_dio_pins() {
     );
     drop(link);
     let mut h = harness(sim_app(bus.clone(), vec![]));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "DIO0–2 output");
-    until_contains(&mut h, "no energy measurement circuit fitted");
-    for absent in [
-        "Record running capture",
-        "No reading without a capture",
-        "Auto range",
-    ] {
-        assert!(h.query_by_label(absent).is_none(), "{absent}");
-    }
+    open_bench(&mut h);
+    until_contains(&mut h, "This Pro has no measuring circuit fitted");
     // Its pins alone, as `verge dio record` records them.
-    h.get_by_label("Start recording");
-    until(&mut h, "Turn off");
-    press(&mut h, "Turn off");
-    until(&mut h, "Turn on");
+    h.get_by_label("Record");
+    assert!(h.query_by_label("How to record").is_none());
+    until_supply(&mut h, true);
+    press(&mut h, "Target supply");
+    until_supply(&mut h, false);
+    press(&mut h, "Pins");
     press(&mut h, "DIO0–2 output");
-    until_contains(&mut h, "Drive DIO0–2? ");
-    until_contains(&mut h, "driving these pins. ");
+    until(&mut h, "Drive DIO0–2?");
     assert!(h.query_all_by_label_contains("J8").next().is_none());
 }
 
 #[test]
 fn bench_dio_asks_before_driving_and_keeps_inputs_on_cancel() {
+    const ASKS: &str = "Drive DIO0–2?";
     let bus = SimBus::scenario("ours-pro-held").unwrap();
     let mut h = harness(sim_app(bus.clone(), vec![]));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
+    open_bench(&mut h);
+    press(&mut h, "Pins");
     until(&mut h, "DIO0–2 output");
     h.get_by_label("high");
     press(&mut h, "DIO0–2 output");
-    until_contains(&mut h, "Drive DIO0–2? ");
-    until_contains(&mut h, "driving these pins. ");
+    until(&mut h, ASKS);
+    h.get_by_label_contains("your target isn't driving it too");
     assert!(h.query_all_by_label_contains("J8").next().is_none());
     assert!(!bus.log().iter().any(|s| s.contains("AUX 8e0707")));
     press(&mut h, "Back");
-    for _ in 0..10 {
-        h.step();
-    }
-    assert!(h.query_by_label_contains("Drive DIO0–2? ").is_none());
+    h.run_steps(10);
+    assert!(h.query_by_label(ASKS).is_none());
     assert!(!bus.log().iter().any(|s| s.contains("AUX 8e0707")));
     press(&mut h, "DIO0–2 output");
     until(&mut h, "Drive DIO0–2");
     press(&mut h, "Drive DIO0–2");
-    for _ in 0..400 {
-        h.step();
-        if h.query_all_by_label("Set high").count() == 3 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(h.query_all_by_label("Set high").count(), 3);
+    until_driving(&mut h, 3);
     assert!(bus.log().iter().any(|s| s.contains("AUX 8e0707")));
     press(&mut h, "DIO0–2 input");
-    for _ in 0..20 {
-        h.step();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert!(h.query_by_label_contains("Drive DIO0–2? ").is_none());
-    assert_eq!(h.query_all_by_label("Set high").count(), 0);
+    until_driving(&mut h, 0);
+    assert!(h.query_by_label(ASKS).is_none());
 }
 
 #[test]
@@ -3310,7 +3295,7 @@ fn bench_refuses_older_firmware_and_reaches_a_debugger_held_pro() {
     until(&mut h, "Update to v0.3.0");
     press(&mut h, "Bench");
     until_contains(&mut h, "has no Verge Aux");
-    assert!(h.query_by_label("Start recording").is_none());
+    assert!(h.query_by_label("Record").is_none());
     let mut h = harness(sim_app(
         SimBus::scenario("ours-pro-debugger").unwrap(),
         vec![],
@@ -3320,7 +3305,7 @@ fn bench_refuses_older_firmware_and_reaches_a_debugger_held_pro() {
         std::thread::sleep(Duration::from_millis(2));
     }
     press(&mut h, "Bench");
-    until(&mut h, "Start recording");
+    until(&mut h, "Record");
 }
 
 #[test]
@@ -3548,10 +3533,11 @@ fn a_unit_the_user_may_not_open_points_at_the_udev_rules() {
     }
 }
 
-/// The list and the slab name each unit's board, and Bench's unit list too, where it greys out a
-/// unit it can do nothing with.
+/// The list and the slab name each unit's board, and Bench's list of probes too, where it greys out
+/// one it can do nothing with, with the reason.
 #[test]
 fn every_unit_is_named_with_its_board() {
+    use egui_kittest::kittest::by;
     let mut h = harness(sim_app(
         SimBus::scenario("ours-pro-and-plain").unwrap(),
         vec![],
@@ -3560,23 +3546,22 @@ fn every_unit_is_named_with_its_board() {
     h.get_by_label_contains(&format!("Verge 26ea505 · {} · 1-2", Board::McuLink));
     h.get_by_label_contains("MCU-Link Pro · Updates without the jumper");
     press(&mut h, "Bench");
-    until(&mut h, "Turn on");
-    h.get_by_role(Role::ComboBox).click();
-    h.run_steps(3);
-    h.get_by_label("CJ3E7A91C2 · MCU-Link Pro, Verge 26ea505");
-    h.get_by_label_contains(&format!("· {}, Verge 26ea505", Board::McuLink));
+    until(&mut h, "Pins");
+    press(&mut h, "Probe");
+    let boards = ["MCU-Link Pro".to_owned(), Board::McuLink.to_string()];
+    for board in boards {
+        let words = format!("{board}, Verge 26ea505");
+        h.get(by().role(Role::RadioButton).label_contains(&words));
+    }
 
     let mut h = harness(sim_app(SimBus::scenario("bench").unwrap(), vec![]));
     until(&mut h, "Update to v0.3.0");
     press(&mut h, "Bench");
-    h.get_by_role(Role::ComboBox).click();
-    h.run_steps(3);
-    let entry = format!("QK7RM2VTX8D41 · {}, {STOCK} V3.172", Board::McuLink);
-    assert!(
-        h.get_by_label_contains(&entry)
-            .accesskit_node()
-            .is_disabled()
-    );
+    press(&mut h, "Probe");
+    let refused = h.get(by().role(Role::RadioButton).label_contains("QK7RM2VTX8D41"));
+    assert!(refused.accesskit_node().is_disabled());
+    let why = format!("runs {STOCK} V3.172, not Verge");
+    assert!(refused.accesskit_node().label().unwrap().contains(&why));
 }
 
 /// While a question is open, Confirm has the keyboard's focus, so it is in sight and Enter
@@ -3697,12 +3682,21 @@ fn a_batch_record_says_its_reason_as_a_sentence() {
     h.get_by_label("NXP's firmware V3.172 → Verge, build v0.3.0");
 }
 
-/// The log's bar counts its warnings and errors in words, each in the plural it takes.
+/// The log's button counts its warnings and errors in words, each in the plural it takes, and says
+/// nothing of none.
 #[test]
-fn the_log_bar_counts_warnings_and_errors_in_words() {
-    let mut h = harness(sim_app(SimBus::scenario("bench").unwrap(), vec![]));
-    until(&mut h, "Update to v0.3.0");
-    h.get_by_label("0 warnings · 0 errors");
+fn the_logs_button_counts_warnings_and_errors_in_words() {
+    let log = Log::default();
+    let dir = tempfile::tempdir().unwrap();
+    let app = window_logging(SimBus::default(), dir.path().into(), false, log.clone());
+    let mut h = harness(app);
+    h.run_steps(2);
+    h.get_by_label("Log");
+    log.push(tracing::Level::WARN, "one".into());
+    log.push(tracing::Level::ERROR, "two".into());
+    log.push(tracing::Level::ERROR, "three".into());
+    h.run_steps(2);
+    h.get_by_label("Log, 1 warning, 2 errors");
 }
 
 /// When the USB worker stops, the strip says so once on every view, and Bench does not wait for a
@@ -3832,20 +3826,14 @@ fn a_batch_paused_on_a_failed_unit_says_how_the_window_flashes_it() {
 fn bench_restarts_a_unit_after_asking() {
     let bus = SimBus::scenario("ours-plain").unwrap();
     let mut h = harness(sim_app(bus.clone(), vec![]));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "DIO3 output");
-    press(&mut h, "Restart");
-    h.get_by_label_contains("Restart CJ3E7A91C2? Its DIO pins go back to inputs");
+    open_bench(&mut h);
+    press(&mut h, "Probe");
+    press(&mut h, "Restart the probe…");
+    until(&mut h, "Restart CJ3E7A91C2?");
+    h.get_by_label_contains("Its pins go back to inputs");
     assert!(!bus.log().iter().any(|l| l.contains("control 0x40 0x03")));
-    // The confirm, named after the button.
-    let confirm = h
-        .get_all_by_label("Restart")
-        .find(|n| n.is_focused())
-        .expect("the confirm has the focus");
-    confirm.click();
-    h.step();
-    until(&mut h, "DIO3 output");
+    press(&mut h, "Restart");
+    until(&mut h, "Pins");
     assert!(
         bus.log()
             .iter()
@@ -3866,14 +3854,14 @@ fn a_release_can_be_picked_by_its_tag() {
         vec![],
     ));
     until(&mut h, "Update to v0.3.0");
-    h.get_by_label_contains("latest v0.3.0 ·");
+    h.get_by_label("Newest v0.3.0");
     h.get_by_label("Tag").click();
     h.step();
     h.get_by_role(Role::TextInput).type_text("v0.2.0");
     h.step();
     press(&mut h, "Look up");
     until(&mut h, "Update to v0.2.0");
-    h.get_by_label_contains("release v0.2.0 ·");
+    h.get_by_label("Release v0.2.0");
 }
 
 /// A unit in ISP mode can leave it without being flashed, as `verge isp reset` does; and an update
@@ -3907,29 +3895,30 @@ fn a_unit_in_isp_mode_is_reset_out_of_it() {
     );
 }
 
-/// Bench shows the probe's energy total, and a capture that failed before the window connected,
-/// with what it measured.
+/// Bench shows the probe's energy total, and that a capture failed before the window connected.
 #[test]
 fn bench_shows_the_energy_total_and_a_failed_capture() {
+    let counts = |h: &mut Harness<'_, VergeApp>| {
+        press(h, "Probe");
+        until_contains(h, "It has counted ");
+        h.get_by_label_contains(" samples since the start.");
+    };
     let mut h = harness(sim_app(
         SimBus::scenario("ours-pro-energy").unwrap(),
         vec![],
     ));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until_contains(&mut h, "total ");
-    h.get_by_label_contains(" samples since");
+    open_bench(&mut h);
+    counts(&mut h);
+    assert!(h.query_by_label_contains("broke off").is_none());
 
     let mut h = harness(sim_app(
         SimBus::scenario("ours-pro-energy-failed").unwrap(),
         vec![],
     ));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until_contains(&mut h, "The last capture failed after ");
-    h.get_by_label_contains(
-        "the ADC overran, its DMA failed or the probe fell behind reading it. Starting a capture clears it.",
-    );
+    open_bench(&mut h);
+    until_contains(&mut h, "The last recording broke off");
+    h.get_by_label_contains("Recording again clears it.");
+    counts(&mut h);
 }
 
 /// Closing while Bench finishes a recording says what it waits for: the recording's save, or a
@@ -4010,47 +3999,73 @@ fn a_failure_marks_its_step_and_says_what_it_left() {
     assert!(h.query_by_label("Write: failed").is_none());
 }
 
-/// One press starts a recording: what it does to the probe is said beside the button.
+/// One press starts a recording: what it does to the probe is said beside how it is made.
 #[test]
 fn a_recording_starts_on_the_first_press() {
     let dir = record_dir("first-press");
     let bus = SimBus::scenario("ours-pro").unwrap();
     let mut h = harness(window_on(bus, dir.clone(), false));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "Start recording");
+    open_bench(&mut h);
+    press(&mut h, "How to record");
     h.get_by_label_contains("Starting clears the probe's energy total.");
-    press(&mut h, "Start recording");
-    until(&mut h, "Stop recording");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    press(&mut h, "Record");
+    until(&mut h, "Stop");
     drop(h);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Bench asks before restarting a probe in its own panel, with the rest of the panel held until
-/// the answer; Escape answers Back.
+/// Bench asks before restarting a probe. Until it has its answer nothing else takes the pointer or
+/// the keyboard: a press beside the question answers Back, as Escape does.
 #[test]
-fn bench_asks_inline_and_holds_the_panel() {
-    let mut h = harness(sim_app(SimBus::scenario("ours-pro").unwrap(), vec![]));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "Start recording");
-    press(&mut h, "Restart");
-    h.get_by_label_contains("a Pro's target supply turns off");
-    let confirm = h.get_by_label("Restart");
-    assert!(confirm.is_focused());
-    for held in ["High range", "Turn on", "DIO3 output", "Start recording"] {
-        assert!(
-            h.get_by_label(held).accesskit_node().is_disabled(),
-            "{held}"
-        );
+fn a_question_holds_the_rest_of_bench() {
+    const ASKS: &str = "a Pro's target supply turns off";
+    let bus = SimBus::scenario("ours-pro").unwrap();
+    let mut h = harness(sim_app(bus.clone(), vec![]));
+    open_bench(&mut h);
+    let ask = |h: &mut Harness<'_, VergeApp>| {
+        press(h, "Probe");
+        press(h, "Restart the probe…");
+        h.run_steps(5);
+        h.get_by_label_contains(ASKS);
+        assert!(h.get_by_label("Restart").is_focused());
+    };
+    let gone = |h: &mut Harness<'_, VergeApp>| {
+        h.run_steps(3);
+        assert!(h.query_by_label_contains(ASKS).is_none());
+    };
+    for beneath in ["Target supply", "Record"] {
+        ask(&mut h);
+        let at = h.get_by_label(beneath).rect().center();
+        h.hover_at(at);
+        h.run_steps(2);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        gone(&mut h);
+    }
+    ask(&mut h);
+    for _ in 0..6 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        let answers = ["Back", "Restart"].map(|name| h.get_by_label(name).is_focused());
+        assert!(answers.contains(&true));
     }
     h.key_press(egui::Key::Escape);
-    h.step();
-    assert!(
-        h.query_by_label_contains("a Pro's target supply turns off")
-            .is_none()
-    );
-    assert!(!h.get_by_label("High range").accesskit_node().is_disabled());
+    gone(&mut h);
+    h.run_steps(40);
+    h.get_by_label("Record");
+    until_supply(&mut h, false);
+    assert!(!bus.log().iter().any(|l| l.contains("control 0x40 0x03")));
+    // The same press reaches the switch with no question over it.
+    press(&mut h, "Target supply");
+    until_supply(&mut h, true);
 }
 
 /// A capture another program runs is recorded at its own rate, which Bench shows in place of a
@@ -4061,14 +4076,10 @@ fn bench_shows_the_rate_of_a_capture_started_elsewhere() {
         SimBus::scenario("ours-pro-energy").unwrap(),
         vec![],
     ));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "Record running capture");
-    until_contains(&mut h, "Started elsewhere, at ");
-    h.get_by_label("Started elsewhere, at 1000 samples/s");
-    for absent in ["25k", "Auto range"] {
-        assert!(h.query_by_label(absent).is_none(), "{absent}");
-    }
+    open_bench(&mut h);
+    until(&mut h, "Record what is running");
+    until(&mut h, "Started elsewhere at 1k/s");
+    assert!(h.query_by_label("How to record").is_none());
 }
 
 /// A unit not running Verge is refused once, in the window's words, with the way to update it.
@@ -4173,15 +4184,16 @@ fn stopping_between_units_offers_no_cancel() {
     h.get_by_label("Cancel the probe under way");
 }
 
-/// Bench offers what the selected unit allows: no recording to start where it cannot record,
-/// and its DIO pins are connecting rather than missing while it connects.
+/// Bench offers what the selected probe allows: no recording to start where there is none, and one
+/// that is connecting says so.
 #[test]
 fn bench_placeholders_offer_what_the_unit_allows() {
     let mut h = harness(sim_app(SimBus::default(), vec![]));
     until(&mut h, "Plug in an MCU-Link");
     press(&mut h, "Bench");
-    h.get_by_label("Open a recording.");
-    assert!(h.query_by_label_contains("Start a recording").is_none());
+    h.get_by_label("Plug in a probe to record");
+    h.get_by_label("Open a file…");
+    assert!(h.query_by_label("Record").is_none());
 
     let (app, _backend) = manual_app("ours-pro", true);
     let mut h = harness(app);
@@ -4189,11 +4201,8 @@ fn bench_placeholders_offer_what_the_unit_allows() {
     press(&mut h, "Bench");
     // The hand-driven worker never answers the connection.
     h.run_steps(3);
-    assert_eq!(h.query_all_by_label("Connecting…").count(), 2);
-    assert!(
-        h.query_by_label_contains("Select a Pro or standalone")
-            .is_none()
-    );
+    h.get_by_label("Connecting…");
+    assert!(h.query_by_label("Record").is_none());
 }
 
 /// NXP's firmware too old to ask is named as what its USB strings say it is.
@@ -4306,16 +4315,16 @@ fn the_log_has_times_and_copies_whole() {
             (app, Vec::new()),
         );
     h.step();
-    h.get_by_label("Show").click();
+    h.get_by_label("Log, 0 warnings, 1 error").click();
     h.run_steps(2);
     h.get_by_label("Copy").click();
     h.run_steps(2);
     assert_eq!(h.state().1, [text]);
 }
 
-/// The closed log's bar holds its button whole, over the window's bottom edge.
+/// The log's bar holds its buttons whole, over the window's bottom edge.
 #[test]
-fn the_log_bar_holds_its_button() {
+fn the_log_bar_holds_its_buttons() {
     let app = sim_app(SimBus::scenario("bench").unwrap(), vec![]);
     let mut h = Harness::builder()
         .with_size(vec2(1080.0, 700.0))
@@ -4328,12 +4337,16 @@ fn the_log_bar_holds_its_button() {
             (app, 0.0),
         );
     h.run_steps(3);
-    let button = h.get_by_label("Show").rect();
-    assert!(
-        button.bottom() <= h.state().1,
-        "{button:?} past {}",
-        h.state().1
-    );
+    h.get_by_label("Log").click();
+    h.run_steps(3);
+    for name in ["Copy", "Hide"] {
+        let button = h.get_by_label(name).rect();
+        let (bottom, right) = (h.state().1, 1080.0);
+        assert!(
+            button.bottom() <= bottom && button.right() <= right,
+            "{name} {button:?} past {bottom}"
+        );
+    }
 }
 
 /// A unit row's hover text says what the row leaves out: how the unit updates.
@@ -4357,11 +4370,8 @@ fn a_unit_rows_hover_says_how_it_updates() {
     );
 }
 
-/// Tab goes through the strip in the order it shows, then the view, then the log.
-#[test]
-fn tab_goes_through_the_window_in_order() {
-    let mut h = harness(sim_app(SimBus::scenario("bench").unwrap(), vec![]));
-    until(&mut h, "Update to v0.3.0");
+/// What Tab reaches, from the window's first control until it comes round.
+fn tabbed(h: &mut Harness<'_, VergeApp>) -> Vec<String> {
     let mut order = Vec::new();
     for _ in 0..40 {
         h.key_press(egui::Key::Tab);
@@ -4377,19 +4387,46 @@ fn tab_goes_through_the_window_in_order() {
             order.push(label);
         }
     }
+    order
+}
+
+/// Tab goes through the strip in the order it shows, then the view, then the log.
+#[test]
+fn tab_goes_through_the_window_in_order() {
+    let mut h = harness(sim_app(SimBus::scenario("bench").unwrap(), vec![]));
+    until(&mut h, "Update to v0.3.0");
+    press(&mut h, "Log");
+    h.get_by_label("Copy").focus();
+    h.run_steps(2);
+    let order = tabbed(&mut h);
+    assert_eq!(order[0], "Hide", "{order:?}");
+    assert_eq!(
+        &order[1..8],
+        [
+            "Probes", "Batch", "Bench", "Rescan", "Night", "Log", "About"
+        ]
+    );
     let at = |label: &str| {
         order
             .iter()
             .position(|l| l == label)
             .unwrap_or_else(|| panic!("{label} in {order:?}"))
     };
-    assert_eq!(
-        &order[..6],
-        ["Probes", "Batch", "Bench", "Rescan", "Night", "About"]
-    );
-    assert!(at("Update to v0.3.0") < at("Show"), "{order:?}");
-    assert_eq!(order.last().map(String::as_str), Some("Show"), "{order:?}");
+    assert!(at("Update to v0.3.0") < at("Copy"), "{order:?}");
     assert!(!order.iter().any(|l| l == "Resize panel"), "{order:?}");
+}
+
+/// Bench's foot, from left to right.
+#[test]
+fn tab_goes_along_benchs_foot() {
+    let mut h = harness(sim_app(SimBus::scenario("ours-pro").unwrap(), vec![]));
+    open_bench(&mut h);
+    let order = tabbed(&mut h);
+    let foot = ["Record", "How to record", "Target supply", "Pins", "Probe"];
+    let along: Vec<&str> = (order.iter().map(String::as_str))
+        .filter(|label| foot.contains(label))
+        .collect();
+    assert_eq!(along, foot, "{order:?}");
 }
 
 /// A window that keeps its settings at `path`, with nothing attached.
@@ -4468,14 +4505,14 @@ fn escape_closes_about() {
     assert!(h.query_by_label("Verge's icon").is_none());
 }
 
-/// Where DIO is unavailable, Bench says a recording holds no DIO pins.
+/// Where DIO is unavailable, Bench says a recording holds no pins.
 #[test]
 fn a_recording_without_dio_says_so() {
     let mut h = harness(sim_app(SimBus::scenario("ours-pro-j15").unwrap(), vec![]));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
+    open_bench(&mut h);
+    press(&mut h, "Pins");
     until_contains(&mut h, "take J15 off");
-    h.get_by_label("DIO is unavailable, so a recording holds no DIO pins.");
+    h.get_by_label_contains("A recording has none either.");
 }
 
 /// A standalone MCU-Link records its DIO pins alone, as `verge dio record` does.
@@ -4502,16 +4539,16 @@ fn bench_records_a_standalone_units_dio_pins() {
     let mut h = harness(app);
     until(&mut h, "Bench");
     press(&mut h, "Bench");
-    until(&mut h, "Start recording");
-    press(&mut h, "Start recording");
-    until(&mut h, "Stop recording");
+    until(&mut h, "Record");
+    press(&mut h, "Record");
+    until(&mut h, "Stop");
     for _ in 0..40 {
         h.step();
         std::thread::sleep(Duration::from_millis(10));
     }
-    press(&mut h, "Stop recording");
-    until(&mut h, "Start recording");
-    until_contains(&mut h, "DIO3 edges");
+    press(&mut h, "Stop");
+    until(&mut h, "Record");
+    until(&mut h, "DIO3 changes");
     // A stopped recording is compacted into a copy beside it, which then replaces it.
     for _ in 0..400 {
         if !h.state_mut().bench_mut().compacting() {
@@ -4637,8 +4674,8 @@ fn bench_shows_the_calibration_points() {
         SimBus::scenario("ours-pro-energy").unwrap(),
         vec![],
     ));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
+    open_bench(&mut h);
+    press(&mut h, "Probe");
     until(&mut h, "Calibration");
     press(&mut h, "Calibration");
     for label in ["Low range", "High range", "code 31200", "code 49600"] {
@@ -4649,9 +4686,9 @@ fn bench_shows_the_calibration_points() {
         SimBus::scenario("ours-pro-unfitted").unwrap(),
         vec![],
     ));
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "Turn on");
+    open_bench(&mut h);
+    press(&mut h, "Probe");
+    h.get_by_label("Restart the probe…");
     assert!(h.query_by_label("Calibration").is_none());
 }
 
@@ -4861,5 +4898,6 @@ fn bench_offers_a_restart_to_a_unit_another_program_holds() {
     let mut h = harness(sim_app(SimBus::scenario("busy").unwrap(), vec![]));
     until_contains(&mut h, "then press Rescan");
     press(&mut h, "Bench");
-    until(&mut h, "Restart");
+    press(&mut h, "Probe");
+    until(&mut h, "Restart the probe…");
 }

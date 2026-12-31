@@ -385,14 +385,14 @@ impl Bench {
                 };
                 ui.label(text(Role::Body, words).color(face.ink_2));
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            crate::app::at_the_end(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                self.probe(ui, units, chosen, selected);
                 if self.channels.is_some() {
-                    apart(ui);
-                    self.life(ui);
                     self.markers_entry(ui);
+                    self.life(ui);
+                    apart(ui);
                 }
+                self.probe(ui, units, chosen, selected);
             });
         });
     }
@@ -732,7 +732,7 @@ impl Bench {
         let open = self.page.open == Some(Open::Markers);
         // In a small window the count stands alone.
         let bits = [(&*count, true), (words, false)];
-        let shown = if ui.available_width() < 130.0 { 1 } else { 2 };
+        let shown = if ui.available_width() < 370.0 { 1 } else { 2 };
         let by = entry(ui, Some(Mark::Note), &bits[..shown], true, open);
         let by = named(by, &format!("{count} {words}"));
         self.sheet(
@@ -865,7 +865,9 @@ impl Bench {
             quiet(ui, why);
             ui.add_space(space::S);
         }
-        if let Some(EnergyTotal::Total(total)) = status.and_then(|s| s.total.as_ref()) {
+        if let Some(EnergyTotal::Total(total) | EnergyTotal::Failed(total)) =
+            status.and_then(|s| s.total.as_ref())
+        {
             let energy = si(total.energy_nanojoules as f64 * 1e-9, "J");
             let samples = total.integrated_pairs;
             let words = format!("It has counted {energy} over {samples} samples since the start.");
@@ -1993,7 +1995,11 @@ fn line(
         says_,
         dim(p.ink_2),
     );
-    by.widget_info(|| WidgetInfo::selected(role, ui.is_enabled(), on, words));
+    let name = match says {
+        "" => words.to_owned(),
+        says => format!("{words}, {says}"),
+    };
+    by.widget_info(|| WidgetInfo::selected(role, ui.is_enabled(), on, &*name));
     by
 }
 
