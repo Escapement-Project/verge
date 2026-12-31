@@ -11,7 +11,7 @@ clap = { version = "4.6.7", features = ["derive", "env"] }
 ctrlc = { version = "3.5.2", features = ["termination"] }
 dirs = "7.0.0"
 eframe = "0.37.0"
-egui = "0.37.0"
+egui = { version = "0.37.0", features = ["experimental"] }
 humantime = "2.4.0"
 same-file = "1.0.6"
 tracing = "0.1.44"

@@ -236,9 +236,6 @@ pub struct VergeApp {
     left: Option<Unit>,
     /// The log drawer's height on the frame before, which its panel keeps for it.
     log_height: f32,
-    /// The width the strip's buttons took on the frame before, which the release line leaves
-    /// them.
-    strip_end: f32,
     kept_face: KeptFace,
 }
 
@@ -583,6 +580,27 @@ pub(crate) fn choice(ui: &mut Ui, words: &str, chosen: bool) -> egui::Response {
     ui.add(choice_button(face, words, chosen))
 }
 
+/// The name of a page of the window, underlined while it shows.
+fn tab(ui: &mut Ui, words: &str, shows: bool, enabled: bool) -> egui::Response {
+    let face = style::face(ui.ctx());
+    let ink = if shows { face.ink } else { face.ink_2 };
+    let button = egui::Button::new(text(Role::Action, words).color(ink)).frame_when_inactive(false);
+    let response = ui.add_enabled(enabled, button);
+    if shows {
+        let x = response.rect.x_range().shrink(space::S);
+        let y = ui.max_rect().bottom() + space::S - 1.0;
+        ui.painter().hline(x, y, Stroke::new(2.0, face.ink));
+    }
+    response
+}
+
+/// A button with no edge until the pointer is on it.
+fn quiet_button(ui: &mut Ui, words: &str, enabled: bool) -> egui::Response {
+    let ink = style::face(ui.ctx()).ink_2;
+    let button = egui::Button::new(text(Role::Body, words).color(ink)).frame_when_inactive(false);
+    ui.add_enabled(enabled, button)
+}
+
 /// A neutral outlined button.
 pub(crate) fn outline(ui: &mut Ui, words: &str, enabled: bool) -> egui::Response {
     ui.add_enabled(enabled, egui::Button::new(text(Role::Action, words)))
@@ -638,7 +656,6 @@ impl VergeApp {
             waiting_since: None,
             left: None,
             log_height: 32.0,
-            strip_end: 200.0,
             kept_face,
         };
         app.backend.send(Request::Detect);
@@ -1241,7 +1258,7 @@ impl VergeApp {
         // itself is drawn last, so the keyboard reaches it after the view's controls.
         let log = egui::Panel::bottom("log")
             .resizable(false)
-            .exact_size(self.log_height)
+            .exact_size(if self.log_open { self.log_height } else { 0.0 })
             .frame(Frame::new().fill(face.surface))
             .show(ui, |_| {})
             .response
@@ -1272,9 +1289,11 @@ impl VergeApp {
                 .max_rect(tallest.shrink2(margin))
                 .layout(egui::Layout::bottom_up(egui::Align::Min)),
         );
-        self.log_drawer(&mut drawer);
+        if self.log_open {
+            self.log_drawer(&mut drawer);
+        }
         let height = drawer.min_rect().height() + 2.0 * margin.y;
-        if (height - self.log_height).abs() > 0.5 {
+        if self.log_open && (height - self.log_height).abs() > 0.5 {
             self.log_height = height;
             ctx.request_repaint();
         }
@@ -1375,8 +1394,7 @@ impl VergeApp {
                 (View::Bench, "Bench"),
             ] {
                 let selected = self.view == view;
-                let response =
-                    ui.add_enabled(idle || selected, choice_button(face, words, selected));
+                let response = tab(ui, words, selected, idle || selected);
                 if response.clicked() && !selected {
                     if self.view == View::Bench {
                         self.bench.disconnect(self.backend.as_mut());
@@ -1388,76 +1406,40 @@ impl VergeApp {
                 }
                 response.on_disabled_hover_text("Wait for what is running to finish.");
             }
-            ui.add_space(space::M);
-            // The release line takes what the buttons after it leave, as they measured last frame,
-            // and is cut short where that is too little. Its tag comes first, so the repository is
-            // what is cut.
-            let line = (ui.available_width() - self.strip_end).max(0.0);
-            ui.allocate_ui_with_layout(
-                vec2(line, ui.available_height()),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    let mut releases = egui::text::LayoutJob::default();
-                    let mut add = |rich: egui::RichText| {
-                        rich.append_to(
-                            &mut releases,
-                            ui.style(),
-                            egui::FontSelection::Default,
-                            egui::Align::Center,
-                        );
-                    };
-                    let tag =
-                        |words: &str| text(Role::Label, format!("{words} ")).color(face.ink_2);
-                    match &self.release {
-                        None => add(tag("looking up a release")),
-                        Some(Ok(release)) => {
-                            add(tag(if self.tag.is_some() {
-                                "release"
-                            } else {
-                                "latest"
-                            }));
-                            add(text(Role::Code, &release.tag).color(face.ink));
-                        }
-                        Some(Err(_)) => add(tag("no release found")),
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = space::S;
+                if quiet_button(ui, "About", true).clicked() {
+                    self.about_open = true;
+                }
+                self.log_button(ui);
+                self.kept_face.switch(ui, face.surface);
+                if let Some(scenario) = &self.config.simulated {
+                    ui.add_space(space::S);
+                    ui.label(
+                        text(Role::Label, format!("Simulated bench: {scenario}"))
+                            .color(face.attention_ink),
+                    );
+                }
+                if self.view != View::Bench {
+                    let rescan = quiet_button(ui, "Rescan", idle && self.worker_error.is_none());
+                    if !idle {
+                        rescan.on_disabled_hover_text("Wait for what is running to finish.");
+                    } else if rescan.clicked() {
+                        self.ended = None;
+                        self.rescan();
+                        self.backend.send(Request::Release(self.tag.clone()));
                     }
-                    add(tag(" ·"));
-                    add(text(Role::Code, self.config.repo.to_string()).color(face.ink));
-                    ui.add(egui::Label::new(releases).truncate());
-                },
-            );
-            let end = ui.cursor().left();
-            if let Some(scenario) = &self.config.simulated {
-                ui.add_space(space::M);
-                Frame::new()
-                    .stroke(Stroke::new(1.0, face.attention_ink))
-                    .inner_margin(Margin::symmetric(space::S as i8, 2))
-                    .show(ui, |ui| {
-                        ui.label(
-                            text(Role::Label, format!("Simulated bench: {scenario}"))
-                                .color(face.attention_ink),
-                        );
-                    });
-            }
-            ui.add_space(space::M);
-            let rescan = outline(ui, "Rescan", idle && self.worker_error.is_none());
-            if !idle {
-                rescan.on_disabled_hover_text("Wait for what is running to finish.");
-            } else if rescan.clicked() {
-                self.ended = None;
-                self.rescan();
-                self.backend.send(Request::Release(self.tag.clone()));
-            }
-            ui.add_space(space::M);
-            self.kept_face.switch(ui, face.surface);
-            ui.add_space(space::M);
-            if outline(ui, "About", true).clicked() {
-                self.about_open = true;
-            }
-            let taken = ui.cursor().left() - end;
-            if (taken - self.strip_end).abs() > 0.5 {
-                self.strip_end = taken;
-                ui.ctx().request_repaint();
-            }
+                    let (words, tag) = match &self.release {
+                        None => ("Looking up a release", ""),
+                        Some(Ok(release)) if self.tag.is_some() => ("Release", &*release.tag),
+                        Some(Ok(release)) => ("Newest", &*release.tag),
+                        Some(Err(_)) => ("No release found", ""),
+                    };
+                    ui.label(text(Role::Code, tag).color(face.ink));
+                    ui.label(text(Role::Label, words).color(face.ink_2))
+                        .on_hover_text(self.config.repo.to_string());
+                }
+            });
         });
         if let Some(error) = &self.worker_error {
             edged(ui, Status::Fault, error);
@@ -2411,6 +2393,30 @@ impl VergeApp {
         }
         for note in &ended.notes {
             edged(ui, Status::Attention, note);
+        }
+    }
+
+    /// Opens the log and shuts it. It says so where there is something to look at.
+    fn log_button(&mut self, ui: &mut Ui) {
+        let face = style::face(ui.ctx());
+        let (_, warnings, errors) = self.log.tail(1);
+        let button = quiet_button(ui, "Log", true);
+        if warnings + errors > 0 {
+            let ink = if errors > 0 {
+                face.fault_ink
+            } else {
+                face.attention_ink
+            };
+            let at = button.rect.right_top() + vec2(-4.0, 7.0);
+            ui.painter().circle_filled(at, 3.0, ink);
+        }
+        let says = format!(
+            "{}, {}",
+            plural(warnings, "warning"),
+            plural(errors, "error")
+        );
+        if button.on_hover_text(says).clicked() {
+            self.log_open = !self.log_open;
         }
     }
 

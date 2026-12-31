@@ -34,6 +34,8 @@ use std::sync::{
 };
 use std::time::{Duration, Instant, SystemTime};
 
+mod page;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Quantity {
     Current,
@@ -294,6 +296,7 @@ struct Whole {
     volt_seconds: f64,
     coulombs: f64,
     joules: f64,
+    least: Option<f64>,
     peak: Option<f64>,
     read_on: Option<ReadOn>,
     peak_volts: Option<f64>,
@@ -325,6 +328,7 @@ impl Whole {
         self.volt_seconds += of(c.v).map_or(0.0, |v| v.integral(timebase));
         self.joules += of(c.p).map_or(0.0, |p| p.integral(timebase));
         self.peak = self.peak.into_iter().chain(i.max).reduce(f64::max);
+        self.least = self.least.into_iter().chain(i.min).reduce(f64::min);
         let volts = of(c.v).and_then(|v| v.max);
         self.peak_volts = self.peak_volts.into_iter().chain(volts).reduce(f64::max);
         self.ticks.end = to;
@@ -481,6 +485,7 @@ pub struct Bench {
     compared: Option<Kept>,
     /// The battery whose life the panel works out, in mAh.
     battery: f64,
+    page: page::Page,
 }
 
 impl Bench {
@@ -537,6 +542,7 @@ impl Bench {
             dio_lost: None,
             compared: None,
             battery: 220.0,
+            page: page::Page::default(),
         }
     }
     pub fn recording(&self) -> bool {
@@ -1019,7 +1025,8 @@ impl Bench {
     }
 
     /// The view: its controls and readings in a left panel, the graph in the rest.
-    pub fn show(
+    #[expect(dead_code, reason = "the page before; goes once the new one is chosen")]
+    pub fn show_before(
         &mut self,
         ui: &mut Ui,
         units: &[Unit],
@@ -2415,8 +2422,8 @@ impl Bench {
                  nothing."
             }
             Some(status) if status.target_power && !status.supply => {
-                "It reads 0 V. Nothing feeds your board, and the Pro's own supply is off. Turn it \
-                 on under Target supply, then record again: the averages count the time before too."
+                "It reads 0 V. Nothing feeds your board, and the Pro's own supply is off. Turn on \
+                 Supply below, then record again: the averages count the time before too."
             }
             _ => {
                 "It reads 0 V. Nothing feeds your board through J9. Once something does, record \

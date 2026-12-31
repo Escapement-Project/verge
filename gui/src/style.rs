@@ -1,24 +1,73 @@
 //! How the window looks: the Escapement Project's face for its desktop apps, which
 //! `escapement-tickwave-desktop` shares with tickwave's viewer, and the parts that are Verge's own.
 
-use egui::{Color32, Context, Theme};
+use egui::class::HasClasses as _;
+use egui::theme::{DefaultStyle, StyleProvider};
+use egui::widget_style::{ButtonStyle, StyleArgs, WidgetState};
+use egui::{Button, Color32, Context, Shadow, Theme, vec2};
 use escapement_tickwave_desktop::{DAY, NIGHT, motion};
 
 pub use escapement_tickwave_desktop::{
     FONT_LICENCES, Face, RADIUS, Role, face, focus_ring, space, text,
 };
 
-/// Sets the project's look, with buttons that are filled where the shared one draws an outline.
+/// Sets the project's look, with the buttons of tickwave's viewer: filled, a fine edge round them
+/// and a line along their foot.
 pub fn install(ctx: &Context) {
     escapement_tickwave_desktop::install(ctx);
     for (theme, face) in [(Theme::Light, &DAY), (Theme::Dark, &NIGHT)] {
         ctx.style_mut_of(theme, |style| {
+            style.spacing.button_padding = vec2(11.0, 5.0);
+            style.spacing.interact_size.y = 24.0;
+            style.visuals.text_edit_bg_color = Some(face.raised);
             let widgets = &mut style.visuals.widgets;
             widgets.inactive.weak_bg_fill = face.raised;
             for on in [&mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
                 on.weak_bg_fill = face.washed(face.raised);
             }
         });
+    }
+    ctx.replace_widget_theme::<ButtonStyle>(Raised);
+}
+
+/// egui's own button in its state's colours, on its foot. `tickwave-viewer` has the same.
+struct Raised;
+
+impl StyleProvider<ButtonStyle> for Raised {
+    fn style(&mut self, args: &StyleArgs<'_>) -> ButtonStyle {
+        let mut button: ButtonStyle = DefaultStyle.style(args);
+        let frame = &mut button.atom_layout.frame;
+        // A menu's items have no edge, nor has a quiet button until the pointer is on it.
+        if frame.stroke.is_empty() {
+            return button;
+        }
+        let face = if args.style.visuals.dark_mode {
+            &NIGHT
+        } else {
+            &DAY
+        };
+        if args.classes.has_class(&Button::CLASS_SELECTED) {
+            frame.stroke.color = face.ink;
+        } else if args
+            .classes
+            .has_class(&Button::CLASS_HIDE_FRAME_WHEN_INACTIVE)
+        {
+            frame.stroke.color = Color32::TRANSPARENT;
+        } else {
+            frame.stroke.color = face.hair;
+            // Within the button's own room, so one that is on, all ink, is as tall.
+            if args.state != WidgetState::Noninteractive && frame.inner_margin.bottom > 0 {
+                frame.inner_margin.bottom -= 1;
+                frame.outer_margin.bottom += 1;
+                frame.shadow = Shadow {
+                    offset: [0, 1],
+                    blur: 0,
+                    spread: 0,
+                    color: face.rule,
+                };
+            }
+        }
+        button
     }
 }
 
