@@ -1314,7 +1314,7 @@ impl Bench {
                                 figure(ui, words, true);
                             }
                         }
-                        if row.whose == "Compared" {
+                        if figures && row.whose == "Compared" {
                             ui.label(text(Role::Label, &row.note).color(face.ink_2));
                         }
                         ui.end_row();
