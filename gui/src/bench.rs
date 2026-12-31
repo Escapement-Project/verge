@@ -2,14 +2,11 @@
 //! Acquisition, and the recording's queries and drawing through tickwave, continue independently
 //! of frames.
 
-use crate::app::{
-    Fill, answers, board_label, choice, choice_button, edged, firmware_label, label, outline,
-    sentence, sentence_case,
-};
+use crate::app::{board_label, edged, firmware_label, label, outline, sentence, sentence_case};
 use crate::bench_worker::{Command, DioChange, Refusal, Status, group_name};
 use crate::style::{self, Role, space, text};
 use crate::worker::{Backend, Request};
-use egui::{CornerRadius, Frame, Margin, ScrollArea, Stroke, Ui, vec2};
+use egui::{Frame, Margin, ScrollArea, Stroke, Ui, vec2};
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{Pending, motion};
 use escapement_tickwave_egui::view::spans::ChannelPlace;
@@ -17,7 +14,7 @@ use escapement_tickwave_egui::view::{
     Answer, Cache, ChannelStatistics, MarkerCursor, Recording, Statistics,
 };
 use escapement_tickwave_egui::{
-    Cursors, Extras, Flag, Graph, Notes, Palette, Shown, Strip, ViewState, Viewer, Window, Y,
+    Cursors, Extras, Flag, Graph, Notes, Palette, Shown, ViewState, Viewer, Window,
 };
 use escapement_verge_probe::detect::{Jumpered, State};
 use escapement_verge_probe::tickwave::wakeups::WakeUps;
@@ -234,57 +231,6 @@ impl ReadOn {
     }
 }
 
-/// The readings the line over the graph has, the interval's length first.
-const MAIN: [&str; 4] = ["duration", "mean", "peak", "energy"];
-const HOW: &str = "The current range these samples were read on, and what J16 to J18 were set to.";
-
-/// One interval's main figures, as the line over the graph shows them.
-struct Figures {
-    whose: &'static str,
-    values: [String; MAIN.len()],
-    mean: Option<f64>,
-    /// The range that read it and the jumpers' setting.
-    how: String,
-    /// Which part of which recording it is.
-    about: String,
-}
-impl Figures {
-    fn line(&self, ui: &mut Ui, whose: &str, note: &str, hover: &str) {
-        let face = style::face(ui.ctx());
-        ui.horizontal_wrapped(|ui| {
-            // The four figures keep to one line in the smallest window.
-            let narrow = ui.available_width() < 540.0;
-            ui.spacing_mut().item_spacing.x = if narrow { space::S } else { space::M };
-            for (name, value) in MAIN.into_iter().zip(&self.values) {
-                let words = if name == MAIN[0] {
-                    whose.to_owned()
-                } else {
-                    sentence_case(name)
-                };
-                // One piece, so the line breaks between figures and never inside one.
-                let mut piece = egui::text::LayoutJob::default();
-                for part in [
-                    text(Role::Label, words + "  ").color(face.ink_2),
-                    text(Role::Figures, value).color(face.ink),
-                ] {
-                    part.append_to(
-                        &mut piece,
-                        ui.style(),
-                        egui::FontSelection::Default,
-                        egui::Align::Center,
-                    );
-                }
-                ui.add(egui::Label::new(piece).extend())
-                    .on_hover_text(&self.about);
-            }
-            if !note.is_empty() {
-                let note = text(Role::Label, note).color(face.ink_2);
-                ui.add(egui::Label::new(note).extend()).on_hover_text(hover);
-            }
-        });
-    }
-}
-
 /// The open recording's own figures, whatever part of it the graph shows. While it is written they
 /// grow with it.
 #[derive(Clone, Default)]
@@ -381,12 +327,6 @@ struct Rhythm {
     cycle: Option<Option<Cycle>>,
 }
 
-/// A recording's figures, kept to compare others with.
-struct Kept {
-    figures: Figures,
-    rhythm: Rhythm,
-}
-
 /// The recording under way, while it is the one open.
 struct Live {
     slot: Snapshots,
@@ -405,14 +345,6 @@ struct Compaction {
 const AHEAD: Duration = Duration::from_millis(50);
 /// Markers listed a page at a time.
 const MARKER_PAGE: usize = 50;
-/// The strip's height under the graph.
-const STRIP: f32 = 64.0;
-/// The panel's column of names, at most what lets two columns of "25.1 years" fit beside it.
-const NAMES: f32 = 72.0;
-/// What the trace keeps over the least height the graph can draw it at: the strip under the graph
-/// goes first.
-const TRACE_ROOM: f32 = 60.0;
-
 /// A question the panel asks itself, before it acts. The worker asks the others: driving pins, and
 /// turning the supply off under a capture.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -441,9 +373,6 @@ pub struct Bench {
     state: ViewState,
     /// The selection's ends.
     cursors: Cursors,
-    /// Any drag on the graph selects, where it otherwise pans.
-    select_mode: bool,
-    quantity: Quantity,
     marker_after: Option<MarkerCursor>,
     marker_selected: Option<MarkerCursor>,
     /// The window and value range the graph drew last frame.
@@ -460,8 +389,6 @@ pub struct Bench {
     /// A restart the user confirmed, for the window to send; then the unit restarting.
     restart: Option<Unit>,
     restarting: Option<String>,
-    /// The height under the graph, measured on the frame before.
-    footer: f32,
     /// Compactions waiting for the file thread, and the one it runs.
     compactions: Vec<Compaction>,
     compacting: Option<PathBuf>,
@@ -474,15 +401,15 @@ pub struct Bench {
     span_seconds: f64,
     /// Edges counted in a recording of DIO edges alone, by interval.
     edges: Vec<(Range<i64>, Vec<u64>)>,
-    /// The range that read an interval of the open recording, for the last one asked.
-    read_on: Option<(Range<i64>, Option<ReadOn>)>,
+    /// The range that read an interval of the open recording, for the last ones asked.
+    read_on: Vec<(Range<i64>, Option<ReadOn>)>,
     whole: Option<Whole>,
     whole_read: Option<WholeRead>,
     /// The losses of DIO changes in the open recording, and what the line under the graph says
     /// of them.
     dio_lost: Option<(u64, String)>,
-    /// Figures kept to compare with, whichever recording is open since.
-    compared: Option<Kept>,
+    /// The recording kept to compare with, whichever is open since.
+    compared: Option<page::Row>,
     /// The battery whose life the panel works out, in mAh.
     battery: f64,
     page: page::Page,
@@ -514,8 +441,6 @@ impl Bench {
             live: None,
             state: following(0),
             cursors: Cursors::default(),
-            select_mode: false,
-            quantity: Quantity::Current,
             marker_after: None,
             marker_selected: None,
             shown: None,
@@ -528,7 +453,6 @@ impl Bench {
             to_units: false,
             restart: None,
             restarting: None,
-            footer: 120.0,
             compactions: Vec::new(),
             compacting: None,
             recorded: None,
@@ -536,7 +460,7 @@ impl Bench {
             recorded_slot: None,
             span_seconds: 10.0,
             edges: Vec::new(),
-            read_on: None,
+            read_on: Vec::new(),
             whole: None,
             whole_read: None,
             dio_lost: None,
@@ -749,13 +673,12 @@ impl Bench {
         }
         self.channels = None;
         self.edges.clear();
-        self.read_on = None;
+        self.read_on.clear();
         self.whole = None;
         self.whole_read = None;
         self.dio_lost = None;
         self.state = following(0);
         self.cursors.clear();
-        self.select_mode = false;
     }
     fn open(&mut self, path: PathBuf) {
         // The recording under way opens as it is written: repairing it would cut it short.
@@ -1036,513 +959,10 @@ impl Bench {
         Some(end + (at.elapsed().min(AHEAD).as_secs_f64() * rate).round() as i64)
     }
 
-    /// The view: its controls and readings in a left panel, the graph in the rest.
-    #[expect(dead_code, reason = "the page before; goes once the new one is chosen")]
-    pub fn show_before(
-        &mut self,
-        ui: &mut Ui,
-        units: &[Unit],
-        selected: &mut Option<String>,
-        backend: &mut dyn Backend,
-    ) {
-        let face = style::face(ui.ctx());
-        egui::Panel::left("bench")
-            .resizable(false)
-            .exact_size(SIDE)
-            .frame(
-                Frame::new()
-                    .fill(face.surface)
-                    .inner_margin(Margin::same(space::M as i8)),
-            )
-            .show(ui, |ui| {
-                ScrollArea::vertical().show(ui, |ui| self.side(ui, units, selected, backend));
-            });
-        egui::CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(face.page)
-                    .inner_margin(Margin::same(space::L as i8)),
-            )
-            .show(ui, |ui| {
-                self.poll(ui);
-                self.read_whole(ui.ctx());
-                self.graph(ui);
-            });
-    }
-
-    fn side(
-        &mut self,
-        ui: &mut Ui,
-        units: &[Unit],
-        selected: &mut Option<String>,
-        backend: &mut dyn Backend,
-    ) {
-        let face = style::face(ui.ctx());
-        // While a question is open, the rest of the panel waits for its answer.
-        let asking = self.asking.is_some()
-            || self.off_confirm
-            || self
-                .status
-                .as_ref()
-                .is_some_and(|s| s.confirm_dio.is_some());
-        let recording = self.recording();
-        let name = label(ui, "Probe");
-        let chosen = units
-            .iter()
-            .find(|u| Some(&u.device.instance) == selected.as_ref());
-        ui.add_enabled_ui(!asking, |ui| {
-            egui::ComboBox::from_id_salt("bench-unit")
-                .width(ui.available_width())
-                .selected_text(text(
-                    Role::Code,
-                    chosen.map_or_else(|| "Select a probe".to_owned(), who),
-                ))
-                .show_ui(ui, |ui| {
-                    for unit in units {
-                        let refused = refusal(unit).map(|(why, _)| why);
-                        let response = ui
-                            .add_enabled_ui(!recording && refused.is_none(), |ui| {
-                                ui.selectable_value(
-                                    selected,
-                                    Some(unit.device.instance.clone()),
-                                    text(Role::Code, entry(unit)),
-                                )
-                            })
-                            .inner;
-                        response.on_disabled_hover_text(
-                            refused.unwrap_or_else(|| "Stop recording first.".to_owned()),
-                        );
-                    }
-                })
-                .response
-                .labelled_by(name.id);
-        });
-        let refused = chosen.and_then(refusal);
-        match chosen {
-            Some(unit) if refused.is_none() && self.restarting.is_none() => {
-                self.connect(unit, backend);
-            }
-            _ => self.disconnect(backend),
-        }
-        if let Some(unit) = chosen {
-            let restarts = unit.takes_restart() && !self.stopped;
-            let question = restarts && self.asking == Some(Question::Restart);
-            let line = vec2(ui.available_width(), ui.spacing().interact_size.y);
-            let ends = egui::Layout::right_to_left(egui::Align::Center);
-            ui.allocate_ui_with_layout(line, ends, |ui| {
-                if restarts && !question {
-                    let free = !recording && !asking && self.restarting.is_none();
-                    let response = outline(ui, "Restart", free)
-                        .on_hover_text("Restarts the probe, as unplugging it would.");
-                    if response.clicked() {
-                        self.asking = Some(Question::Restart);
-                    }
-                    if recording {
-                        response.on_disabled_hover_text("Stop recording first.");
-                    }
-                }
-                let what = text(Role::Label, what(unit)).color(face.ink_2);
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add_enabled(!asking, egui::Label::new(what).wrap());
-                });
-            });
-            if question {
-                ui.add_space(space::S);
-                edged(
-                    ui,
-                    style::Status::Attention,
-                    &format!(
-                        "Restart {}? Its DIO pins go back to inputs, a Pro's target supply turns off and a capture ends.",
-                        who(unit)
-                    ),
-                );
-                ui.add_space(space::S);
-                match answers(ui, "Restart", Fill::ink(face), true) {
-                    Some(true) => {
-                        self.asking = None;
-                        self.restart = Some(unit.clone());
-                    }
-                    Some(false) => self.asking = None,
-                    None => {}
-                }
-            }
-        }
-        // Whether the notice is drawn already, beside what it is about.
-        let mut shown = false;
-        if self.stopped {
-            ui.add_space(space::S);
-            ui.label(text(Role::Body, "Not connected: the USB worker stopped.").color(face.ink_2));
-        } else if self.restarting.is_some() {
-            ui.add_space(space::S);
-            ui.label(text(Role::Body, "Restarting…").color(face.ink_2));
-        } else if let Some((why, update)) = &refused {
-            ui.add_space(space::S);
-            edged(ui, style::Status::Attention, why);
-            if *update {
-                self.update_offer(ui);
-            }
-        } else {
-            match (&self.status, chosen) {
-                (Some(status), _) if status.connected => {
-                    let status = status.clone();
-                    if status.target_power {
-                        self.supply(ui, &status, asking, backend);
-                    }
-                    if status.energy {
-                        self.acquisition(ui, &status, asking, backend);
-                    } else {
-                        let note = if status.board == Some(BoardKind::Pro) {
-                            "This Pro has no energy measurement circuit fitted, so it measures no \
-                             energy."
-                        } else {
-                            "A standalone MCU-Link has DIO pins. Supply control and energy \
-                             measurement need a Pro."
-                        };
-                        ui.add_space(space::S);
-                        ui.add(egui::Label::new(text(Role::Body, note).color(face.ink_2)).wrap());
-                        self.dio_recording(ui, &status, asking, backend);
-                    }
-                }
-                // Refused for what the unit runs or is: an update, or a jumper, changes it.
-                (Some(status), Some(_)) if status.refused.is_some() => {
-                    if let Some(why) = self.notice.take() {
-                        ui.add_space(space::S);
-                        edged(ui, style::Status::Attention, &why);
-                        self.notice = Some(why);
-                        shown = true;
-                    }
-                    if status.refused == Some(Refusal::Update) {
-                        ui.add_space(space::S);
-                        self.update_offer(ui);
-                    }
-                }
-                // The worker dropped the session, after a failure: the notice below says why.
-                (Some(_), Some(unit)) => {
-                    ui.add_space(space::S);
-                    if outline(ui, "Reconnect", !asking).clicked() {
-                        self.connection = None;
-                        self.connect(unit, backend);
-                    }
-                }
-                (None, Some(_)) if self.connection.is_some() => {
-                    ui.add_space(space::S);
-                    ui.label(text(Role::Body, "Connecting…").color(face.ink_2));
-                }
-                _ => {}
-            }
-        }
-        if let Some(notice) = self.notice.clone()
-            && !shown
-        {
-            ui.add_space(space::S);
-            edged(ui, style::Status::Attention, &notice);
-        }
-        ui.add_enabled_ui(!asking, |ui| {
-            self.measurements(ui);
-            self.markers(ui);
-        });
-        let refused_session = self.status.as_ref().is_some_and(|s| s.refused.is_some());
-        if refused.is_none() && !refused_session && !self.stopped {
-            self.dio(ui, chosen, asking, backend);
-            if let Some(status) = self
-                .status
-                .as_ref()
-                .filter(|s| s.connected && s.energy && self.restarting.is_none())
-            {
-                ui.add_enabled_ui(!asking, |ui| calibration(ui, status));
-            }
-        }
-    }
-
     /// The way to an update, for a unit Bench refuses for what it runs.
     fn update_offer(&mut self, ui: &mut Ui) {
         if outline(ui, "Update under Probes", true).clicked() {
             self.to_units = true;
-        }
-    }
-
-    /// Recording the DIO pins alone, on a board without energy capture.
-    fn dio_recording(
-        &mut self,
-        ui: &mut Ui,
-        status: &Status,
-        asking: bool,
-        backend: &mut dyn Backend,
-    ) {
-        let face = style::face(ui.ctx());
-        ui.add_space(space::L);
-        label(ui, "Recording");
-        if status.finishing {
-            ui.label(text(Role::Body, "Finishing the file…").color(face.ink_2));
-            return;
-        }
-        if status.recording {
-            ui.label(text(Role::Body, "Recording the DIO pins").color(face.ink));
-            if outline(ui, "Stop recording", true).clicked() {
-                backend.send(Request::Bench(Command::Stop));
-            }
-            return;
-        }
-        let pins = status.dio.as_ref().map_or(0, |dio| dio.pins);
-        let why = if !status.dio_stream {
-            Some("This build of Verge predates DIO recording: update it under Probes.")
-        } else if status.dio_reason.is_some() || pins == 0 {
-            Some("No DIO pins to record: the DIO section says why.")
-        } else {
-            None
-        };
-        let response = outline(ui, "Start recording", !asking && why.is_none());
-        if response.clicked() {
-            self.start(backend);
-        }
-        if let Some(why) = why {
-            response.on_disabled_hover_text(why);
-        }
-    }
-
-    fn dio(&mut self, ui: &mut Ui, chosen: Option<&Unit>, asking: bool, backend: &mut dyn Backend) {
-        let face = style::face(ui.ctx());
-        ui.add_space(space::L);
-        label(ui, "DIO");
-        let status = self.status.clone();
-        let state = status
-            .as_ref()
-            .filter(|s| s.connected)
-            .and_then(|s| s.dio.clone());
-        let Some(state) = state else {
-            let reason = match &status {
-                Some(status) => status.dio_reason.as_ref().map(ToString::to_string),
-                None if self.connection.is_some() => Some("Connecting…".to_owned()),
-                None => None,
-            }
-            .unwrap_or_else(|| {
-                "Select a Pro or standalone MCU-Link running Verge to use DIO.".into()
-            });
-            ui.add_enabled(false, egui::Label::new(text(Role::Body, reason)));
-            return;
-        };
-        ui.add_enabled_ui(!asking, |ui| self.dio_pins(ui, &state, backend));
-        let place = match chosen.and_then(Unit::verge).and_then(|ours| ours.board) {
-            Some(BoardKind::Plain) => {
-                "DIO0 to DIO3 are J8's pads, left to right with the USB connector on the left. \
-                 They work at 3.3 V only. "
-            }
-            Some(BoardKind::Pro) => "DIO0 to DIO3 are J19 pins 2 to 5. ",
-            _ => "",
-        };
-        ui.add(
-            egui::Label::new(
-                text(
-                    Role::Body,
-                    format!("{place}Inputs have pull-downs. Outputs read their drive."),
-                )
-                .color(face.ink_2),
-            )
-            .wrap(),
-        );
-        if let Some(status) = &status
-            && let Some(change) = status.confirm_dio
-        {
-            let group = group_name(change.mask);
-            let pins = if change.mask.count_ones() == 1 {
-                "this pin"
-            } else {
-                "these pins"
-            };
-            let voltage = if status.board == Some(BoardKind::Plain) {
-                " J8 drives 3.3 V, which can damage a target that runs at a lower voltage."
-            } else {
-                ""
-            };
-            ui.add_space(space::S);
-            edged(
-                ui,
-                style::Status::Attention,
-                &format!(
-                    "Drive {group}? Check that the target is not driving {pins}. The probe cannot \
-                     detect contention.{voltage}"
-                ),
-            );
-            ui.add_space(space::S);
-            match answers(ui, &format!("Drive {group}"), Fill::ink(face), true) {
-                Some(true) => backend.send(Request::Bench(Command::Dio {
-                    change,
-                    confirmed: true,
-                })),
-                Some(false) => backend.send(Request::Bench(Command::CancelDio)),
-                None => {}
-            }
-        }
-    }
-
-    /// The pins' directions and levels, and the controls that change them.
-    fn dio_pins(
-        &mut self,
-        ui: &mut Ui,
-        state: &escapement_verge_probe::DioState,
-        backend: &mut dyn Backend,
-    ) {
-        let face = style::face(ui.ctx());
-        // On the standalone MCU-Link each pin is a group.
-        for group in state
-            .groups
-            .iter()
-            .filter(|&&group| group & state.pins != 0)
-        {
-            let name = group_name(*group);
-            ui.horizontal(|ui| {
-                ui.label(text(Role::Code, &name));
-                for output in [false, true] {
-                    let selected = (state.outputs & group != 0) == output;
-                    let words = format!("{name} {}", if output { "output" } else { "input" });
-                    let response = choice(ui, if output { "Output" } else { "Input" }, selected);
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &words)
-                    });
-                    if response.clicked() && !selected {
-                        backend.send(Request::Bench(Command::Dio {
-                            change: DioChange {
-                                mask: *group,
-                                outputs: if output { *group } else { 0 },
-                                levels: state.levels,
-                            },
-                            confirmed: false,
-                        }));
-                    }
-                }
-            });
-        }
-        egui::Grid::new("dio-levels")
-            .num_columns(4)
-            .spacing([space::S, space::XS])
-            .show(ui, |ui| {
-                for pin in 0..4 {
-                    let bit = 1 << pin;
-                    if state.pins & bit == 0 {
-                        continue;
-                    }
-                    let output = state.outputs & bit != 0;
-                    ui.label(text(Role::Code, format!("DIO{pin}")));
-                    ui.label(text(Role::Code, if output { "out" } else { "in" }).color(face.ink_2));
-                    let high = state.read & bit != 0;
-                    ui.label(
-                        text(Role::Figures, if high { "high" } else { "low" }).color(if high {
-                            face.ink
-                        } else {
-                            face.ink_2
-                        }),
-                    );
-                    if output
-                        && ui
-                            .small_button(text(
-                                Role::Label,
-                                if state.levels & bit == 0 {
-                                    "Set high"
-                                } else {
-                                    "Set low"
-                                },
-                            ))
-                            .clicked()
-                    {
-                        backend.send(Request::Bench(Command::Dio {
-                            change: DioChange {
-                                mask: bit,
-                                outputs: bit,
-                                levels: state.levels ^ bit,
-                            },
-                            confirmed: false,
-                        }));
-                    }
-                    ui.end_row();
-                }
-            });
-    }
-
-    fn markers(&mut self, ui: &mut Ui) {
-        let (Some(answer), Some(channels)) = (self.answer_now(), self.channels.as_ref()) else {
-            return;
-        };
-        let Some(page) = answer.markers.list.as_ref() else {
-            return;
-        };
-        let losses = self.marker_losses();
-        if page.total == 0 && losses == 0 {
-            return;
-        }
-        let face = style::face(ui.ctx());
-        ui.add_space(space::L);
-        label(ui, "Markers");
-        ui.label(text(Role::Figures, format!("{} received", page.total)).color(face.ink));
-        if losses > 0 {
-            ui.label(
-                text(
-                    Role::Body,
-                    format!(
-                        "{losses} marker-loss {}. Some markers are missing.",
-                        if losses == 1 { "report" } else { "reports" }
-                    ),
-                )
-                .color(face.attention_ink),
-            );
-        }
-        let mut picked = None;
-        ScrollArea::vertical()
-            .id_salt("marker-list")
-            .max_height(150.0)
-            .show(ui, |ui| {
-                for marker in &page.entries {
-                    let a = &marker.annotation;
-                    let number = a.values.as_ref().and_then(|v| v.get("number"));
-                    let words = [
-                        Some(marker_time(channels.seconds(marker.cursor.tick))),
-                        number.cloned(),
-                        a.label.clone(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                    // The probe lost markers just before this one.
-                    if a.kind.as_deref() == Some("marker-after-loss") {
-                        ui.label(text(Role::Body, "Markers lost here").color(face.attention_ink));
-                    }
-                    let response = ui.add(
-                        egui::Button::new(text(Role::Code, words))
-                            .selected(self.marker_selected == Some(marker.cursor))
-                            .wrap(),
-                    );
-                    if response.clicked() {
-                        picked = Some((marker.cursor, a.id.clone()));
-                    }
-                }
-            });
-        if let Some((cursor, id)) = picked {
-            self.pick_marker(cursor, id, self.window_width());
-        }
-        let next = page.next;
-        ui.horizontal(|ui| {
-            if outline(ui, "First", self.marker_after.is_some()).clicked() {
-                self.marker_after = None;
-            }
-            if outline(ui, "Next", next.is_some()).clicked() {
-                self.marker_after = next;
-            }
-        });
-        let successor = answer
-            .markers
-            .successor
-            .as_ref()
-            .filter(|(of, _)| Some(*of) == self.marker_selected)
-            .and_then(|(_, next)| next.as_ref());
-        if outline(
-            ui,
-            "Select to next marker",
-            self.marker_selected.is_some() && successor.is_some(),
-        )
-        .clicked()
-            && let (Some(start), Some(end)) = (self.marker_selected, successor)
-        {
-            self.select(start.tick..end.cursor.tick);
         }
     }
 
@@ -1588,435 +1008,6 @@ impl Bench {
             Some(shown) => shown.window.end - shown.window.start,
             None => span(&self.state.window),
         }
-    }
-
-    fn supply(&mut self, ui: &mut Ui, status: &Status, asking: bool, backend: &mut dyn Backend) {
-        let face = style::face(ui.ctx());
-        ui.add_space(space::L);
-        label(ui, "Target supply");
-        ui.add_enabled_ui(!asking, |ui| {
-            ui.horizontal(|ui| {
-                // The question takes the button's place.
-                if !self.off_confirm
-                    && outline(ui, if status.supply { "Turn off" } else { "Turn on" }, true)
-                        .clicked()
-                {
-                    backend.send(Request::Bench(Command::Supply {
-                        on: !status.supply,
-                        confirmed: false,
-                    }));
-                }
-                ui.label(
-                    text(Role::Figures, if status.supply { "on" } else { "off" })
-                        .color(if status.supply { face.ink } else { face.ink_2 }),
-                );
-                if let Some(mv) = status.millivolts.filter(|_| status.energy) {
-                    let volts = si(f64::from(mv) * 1e-3, "V");
-                    ui.label(text(Role::Figures, volts).color(face.ink_2))
-                        .on_hover_text("Measured at the target.");
-                }
-            });
-        });
-        if self.off_confirm {
-            ui.add_space(space::S);
-            edged(
-                ui,
-                style::Status::Attention,
-                "Turn off the target supply? A capture is running, and turning the supply off \
-                 removes the target's power.",
-            );
-            ui.add_space(space::S);
-            match answers(ui, "Turn off", Fill::ink(face), true) {
-                Some(true) => {
-                    backend.send(Request::Bench(Command::Supply {
-                        on: false,
-                        confirmed: true,
-                    }));
-                    self.off_confirm = false;
-                }
-                Some(false) => {
-                    self.off_confirm = false;
-                    backend.send(Request::Bench(Command::CancelSupply));
-                }
-                None => {}
-            }
-        }
-        // Without an energy circuit there is nothing to measure it with.
-        if !status.energy {
-            return;
-        }
-        if status.millivolts.is_none() {
-            ui.label(text(Role::Body, "No reading without a capture").color(face.ink_2));
-        }
-        let total = match status.total {
-            Some(EnergyTotal::Total(total)) => Some(format!(
-                "total {} over {} samples since the start",
-                si(total.energy_nanojoules as f64 * 1e-9, "J"),
-                total.integrated_pairs
-            )),
-            Some(EnergyTotal::NoSample) => Some("total: no calibrated sample yet".to_owned()),
-            _ => None,
-        };
-        if let Some(total) = total {
-            ui.label(text(Role::Figures, total).color(face.ink_2))
-                .on_hover_text("The probe's energy total, which a capture's start clears.");
-        }
-    }
-
-    fn acquisition(
-        &mut self,
-        ui: &mut Ui,
-        status: &Status,
-        asking: bool,
-        backend: &mut dyn Backend,
-    ) {
-        let face = style::face(ui.ctx());
-        ui.add_space(space::L);
-        label(ui, "Acquisition");
-        if status.finishing {
-            ui.label(text(Role::Body, "Finishing the file…").color(face.ink_2));
-            return;
-        }
-        if status.recording {
-            ui.label(
-                match status.rate {
-                    None => text(Role::Body, "Waiting for the stream"),
-                    Some(rate) => text(Role::Figures, format!("{rate} samples/s · recording")),
-                }
-                .color(face.ink),
-            );
-            if outline(ui, "Stop recording", !asking).clicked() {
-                backend.send(Request::Bench(Command::Stop));
-            }
-            return;
-        }
-        if let Some(EnergyTotal::Failed(total)) = status.total {
-            ui.add(
-                egui::Label::new(
-                    text(
-                        Role::Body,
-                        format!(
-                            "The last capture failed after {} over {} samples: the ADC overran, its \
-                             DMA failed or the probe fell behind reading it. Starting a capture \
-                             clears it.",
-                            si(total.energy_nanojoules as f64 * 1e-9, "J"),
-                            total.integrated_pairs
-                        ),
-                    )
-                    .color(face.attention_ink),
-                )
-                .wrap(),
-            );
-        }
-        ui.add_enabled_ui(!asking, |ui| {
-            if status.capturing {
-                // Recording a running capture keeps its rate and ranges.
-                ui.add(
-                    egui::Label::new(
-                        text(
-                            Role::Body,
-                            match status.running_rate {
-                                Some(rate) => {
-                                    format!("Started elsewhere, at {rate} samples/s")
-                                }
-                                None => "Started elsewhere, at its own rate".to_owned(),
-                            },
-                        )
-                        .color(face.ink),
-                    )
-                    .wrap(),
-                );
-            } else {
-                ui.add(
-                    egui::DragValue::new(&mut self.rate)
-                        .range(1..=100_000)
-                        .suffix(" samples/s"),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    for rate in [1_000, 25_000, 65_000, 100_000] {
-                        if choice(ui, &format!("{}k", rate / 1000), self.rate == rate).clicked() {
-                            self.rate = rate;
-                        }
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    for (ranges, words) in [
-                        (EnergyRanges::Auto, "Auto range"),
-                        (EnergyRanges::High, "High range"),
-                    ] {
-                        if choice(ui, words, self.ranges == ranges).clicked() {
-                            self.ranges = ranges;
-                        }
-                    }
-                });
-                ui.add(
-                    egui::Label::new(
-                        text(
-                            Role::Body,
-                            match self.ranges {
-                                EnergyRanges::Auto => {
-                                    "Reads currents down to tens of nA. Each switch to the low \
-                                     range dips the reading for about a millisecond."
-                                }
-                                EnergyRanges::High => {
-                                    "Reads the target undisturbed, but currents under about 0.65 \
-                                     mA read unreliably and are marked under range."
-                                }
-                            },
-                        )
-                        .color(face.ink_2),
-                    )
-                    .wrap(),
-                );
-            }
-            let words = if status.capturing {
-                "Record running capture"
-            } else {
-                "Start recording"
-            };
-            if outline(ui, words, true).clicked() {
-                self.start(backend);
-            }
-            if !status.capturing {
-                ui.add(
-                    egui::Label::new(
-                        text(
-                            Role::Body,
-                            "Starting clears the probe's energy total. It can also cut the \
-                             target's power for about 0.2 s, while the probe calibrates.",
-                        )
-                        .color(face.ink_2),
-                    )
-                    .wrap(),
-                );
-            }
-            if status.dio_reason.is_some() {
-                ui.add(
-                    egui::Label::new(
-                        text(
-                            Role::Body,
-                            "DIO is unavailable, so a recording holds no DIO pins.",
-                        )
-                        .color(face.ink_2),
-                    )
-                    .wrap(),
-                );
-            }
-        });
-    }
-
-    /// The visible window's readings and the selection's, side by side.
-    fn measurements(&mut self, ui: &mut Ui) {
-        let Some(answer) = self.answer_now() else {
-            return;
-        };
-        let edges = self.lane_edges(&answer);
-        let Some(channels) = self.channels.as_ref() else {
-            return;
-        };
-        let face = style::face(ui.ctx());
-        ui.add_space(space::L);
-        let window = answer.statistics.first();
-        // The answer's selection is the one asked; one moved since waits for its own.
-        let selection = self.selection().map(|selection| {
-            answer
-                .statistics
-                .get(1)
-                .filter(|statistics| statistics.interval == selection)
-        });
-        if channels.i.is_some() {
-            if let Some(cycle) = self.whole_measurements(ui) {
-                self.show_longest(&cycle);
-            }
-            ui.add_space(space::S);
-        } else {
-            label(ui, "Measurements");
-        }
-        let Some(channels) = self.channels.as_ref() else {
-            return;
-        };
-        // Both ends typed alike still show, to be typed on.
-        if let [Some(a), Some(b)] = self.cursors.ticks() {
-            let mut changed = None;
-            ui.horizontal(|ui| {
-                let mut start = channels.seconds(a.min(b));
-                let mut end = channels.seconds(a.max(b));
-                let from = ui.add(
-                    egui::DragValue::new(&mut start)
-                        .speed(0.001)
-                        .max_decimals(6)
-                        .suffix(" s"),
-                );
-                ui.label(text(Role::Body, "to").color(face.ink_2));
-                let to = ui.add(
-                    egui::DragValue::new(&mut end)
-                        .speed(0.001)
-                        .max_decimals(6)
-                        .suffix(" s"),
-                );
-                if from.changed() || to.changed() {
-                    let (a, b) = (channels.ticks(start), channels.ticks(end));
-                    changed = Some(a.min(b)..a.max(b));
-                }
-            });
-            if let Some(selection) = changed {
-                place(&mut self.cursors, selection);
-            }
-            ui.horizontal(|ui| {
-                let selection = self.cursors.stretch();
-                if outline(ui, "Zoom to selection", selection.is_some()).clicked()
-                    && let Some(selection) = selection
-                {
-                    self.state.window = Window::At(selection);
-                }
-                if outline(ui, "Clear", true).clicked() {
-                    self.cursors.clear();
-                }
-            });
-        }
-        egui::Grid::new("bench-measurements")
-            .num_columns(3)
-            .spacing(vec2(space::S, space::XS))
-            .min_col_width(NAMES)
-            .show(ui, |ui| {
-                ui.label("");
-                label(ui, "Window");
-                if selection.is_some() {
-                    label(ui, "Selection");
-                }
-                ui.end_row();
-                let columns: Vec<Option<&Statistics>> =
-                    std::iter::once(window).chain(selection).collect();
-                // A recording of DIO edges alone: its duration, and each pin's edges.
-                if channels.i.is_none() {
-                    let (name, value) = READINGS[0];
-                    label(ui, &sentence_case(name));
-                    for column in &columns {
-                        let words = column.map_or_else(
-                            || "…".to_owned(),
-                            |statistics| value(&Reading::new(statistics, channels)),
-                        );
-                        ui.label(text(Role::Figures, words).color(face.ink));
-                    }
-                    ui.end_row();
-                    for (k, pin) in channels.pins.iter().enumerate() {
-                        label(ui, &format!("{pin} edges"));
-                        for counts in &edges {
-                            let words = counts
-                                .as_ref()
-                                .and_then(|counts| counts.get(k))
-                                .map_or_else(|| "…".to_owned(), ToString::to_string);
-                            ui.label(text(Role::Figures, words).color(face.ink));
-                        }
-                        ui.end_row();
-                    }
-                    return;
-                }
-                for (name, value) in READINGS {
-                    label(ui, &sentence_case(name));
-                    for column in &columns {
-                        let words = column.map_or_else(
-                            || "…".to_owned(),
-                            |statistics| value(&Reading::new(statistics, channels)),
-                        );
-                        ui.label(text(Role::Figures, words).color(face.ink));
-                    }
-                    ui.end_row();
-                }
-                label(ui, "Unmeasured");
-                for column in &columns {
-                    let missing = column.and_then(|statistics| {
-                        let current = Reading::new(statistics, channels).current?;
-                        // Time outside the recording counts as unmeasured too: the duration
-                        // above is the whole interval.
-                        let interval = &statistics.interval;
-                        let ticks = current.unmeasured(interval, interval);
-                        Some(ticks.as_f64() / channels.rate)
-                    });
-                    ui.label(match missing {
-                        Some(s) if s <= 0.0 => text(Role::Figures, "none").color(face.ink_2),
-                        Some(s) => text(Role::Figures, si(s, "s")).color(face.attention_ink),
-                        None => text(Role::Figures, "…").color(face.ink),
-                    });
-                }
-                ui.end_row();
-            });
-    }
-
-    /// The recording's own figures, beside those of the recording compared with or else of the
-    /// selection, where that has any. Gives the wake-ups whose longest the user asks to see.
-    fn whole_measurements(&mut self, ui: &mut Ui) -> Option<Cycle> {
-        let face = style::face(ui.ctx());
-        let rhythm = self.rhythm();
-        ui.horizontal(|ui| {
-            label(ui, "Measurements");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let size = ui.add(
-                    egui::DragValue::new(&mut self.battery)
-                        .range(1.0..=1e6)
-                        .max_decimals(1)
-                        .suffix(" mAh"),
-                );
-                let name = label(ui, "Battery");
-                size.labelled_by(name.id);
-            });
-        });
-        egui::Grid::new("bench-whole")
-            .num_columns(3)
-            .spacing(vec2(space::S, space::XS))
-            .min_col_width(NAMES)
-            .show(ui, |ui| {
-                ui.label("");
-                label(ui, "Recording").on_hover_text("All of it, whatever the graph shows.");
-                let beside = if let Some(kept) = &self.compared {
-                    label(ui, "Compared").on_hover_text(&kept.figures.about);
-                    Some(kept.rhythm)
-                } else {
-                    let part = self.selection().and_then(|part| self.rhythm_of(&part));
-                    if part.is_some() {
-                        label(ui, "Selection")
-                            .on_hover_text("From the wake-ups that are whole inside it.");
-                    }
-                    part
-                };
-                ui.end_row();
-                let rhythms = std::iter::once(rhythm).chain(beside.map(Some));
-                let rhythms: Vec<Option<Rhythm>> = rhythms.collect();
-                label(ui, "Battery life").on_hover_text(
-                    "At the average current over whole wake-up periods. A part of one at the end \
-                     would count its wake-up for all of it, or miss it.",
-                );
-                for rhythm in &rhythms {
-                    let words = match rhythm {
-                        None => "…".to_owned(),
-                        Some(rhythm) => rhythm.mean.map_or_else(
-                            || "–".to_owned(),
-                            |mean| battery_life(self.battery, mean),
-                        ),
-                    };
-                    ui.label(text(Role::Figures, words).color(face.ink));
-                }
-                ui.end_row();
-                for (name, value) in RHYTHM {
-                    label(ui, name).on_hover_text(
-                        "Found in the current once the recording has ended. A wake-up starts \
-                         where it passes the recording's average, and ends halfway back to what \
-                         the board draws in between. These are averages over all of them.",
-                    );
-                    for rhythm in &rhythms {
-                        let words = match rhythm.and_then(|r| r.cycle) {
-                            None => "…".to_owned(),
-                            Some(None) => "–".to_owned(),
-                            Some(Some(cycle)) => value(&cycle),
-                        };
-                        ui.label(text(Role::Figures, words).color(face.ink));
-                    }
-                    ui.end_row();
-                }
-            });
-        let cycle = rhythm?.cycle??;
-        let words = format!("Show the longest, at {:.2} s", cycle.longest_at);
-        outline(ui, &words, true).clicked().then_some(cycle)
     }
 
     /// Selects the longest wake-up of `cycle`, with some of the sleep around it in view.
@@ -2136,291 +1127,30 @@ impl Bench {
         })
     }
 
-    /// Each lane's edges over the window and the selection, in a recording of DIO edges alone:
-    /// counted once for each interval, from a finished recording's index. A recording still being
-    /// written is not counted.
-    fn lane_edges(&mut self, answer: &Answer) -> Vec<Option<Vec<u64>>> {
-        let (Some(viewer), Some(channels)) = (self.viewer.clone(), self.channels.as_ref()) else {
-            return Vec::new();
-        };
-        if channels.i.is_some() || self.live.is_some() {
-            return Vec::new();
+    /// How often each pin changed over `interval`, from a finished recording's index. A recording
+    /// still being written is not counted.
+    fn pin_changes(&mut self, interval: &Range<i64>) -> Option<Vec<u64>> {
+        let (viewer, channels) = (self.viewer.as_ref()?, self.channels.as_ref()?);
+        if self.live.is_some() {
+            return None;
         }
-        let lanes = channels.lanes.clone();
-        let mut intervals = vec![answer.window.clone()];
-        intervals.extend(self.selection());
-        intervals
-            .into_iter()
-            .map(|interval| {
-                if let Some((_, counts)) = self.edges.iter().find(|(at, _)| *at == interval) {
-                    return Some(counts.clone());
-                }
-                let counts = viewer.recording(|r| {
-                    lanes
-                        .iter()
-                        .map(|&lane| {
-                            r.edge_count(
-                                lane,
-                                interval.start,
-                                interval.end,
-                                &AtomicBool::new(false),
-                            )
-                            .ok()
-                        })
-                        .collect::<Option<Vec<u64>>>()
-                })?;
-                // The window and the selection, and the ones before them.
-                if self.edges.len() >= 4 {
-                    self.edges.remove(0);
-                }
-                self.edges.push((interval, counts.clone()));
-                Some(counts)
-            })
-            .collect()
-    }
-
-    /// The open recording's name and what can be done with it, under the graph.
-    fn files(&mut self, ui: &mut Ui) {
-        let face = style::face(ui.ctx());
-        if let Some(Question::Discard(path)) = self.asking.clone() {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            edged(
-                ui,
-                style::Status::Attention,
-                &format!(
-                    "Delete {name} from {}? It cannot be undone.",
-                    path.parent().unwrap_or(Path::new("disk")).display()
-                ),
-            );
-            ui.add_space(space::S);
-            match answers(ui, "Delete", Fill::ink(face), true) {
-                Some(true) => {
-                    self.asking = None;
-                    self.discard(path);
-                }
-                Some(false) => self.asking = None,
-                None => {}
-            }
-            return;
+        if let Some((_, counts)) = self.edges.iter().find(|(at, _)| at == interval) {
+            return Some(counts.clone());
         }
-        let idle = self.io.is_none() && self.compactions.is_empty();
-        let open = self.path.is_some() && self.viewer.is_some();
-        let pairs = self.channels.as_ref().is_some_and(|c| c.i.is_some());
-        let exportable = open && !self.recording() && pairs;
-        ui.horizontal(|ui| {
-            if outline(ui, "Open…", idle).clicked() {
-                self.ask_file(ui.ctx(), FileAction::Open);
-            }
-            if self.recovered.is_empty() && self.path.is_none() {
-                return;
-            }
-            ui.add_space(space::S);
-            let name = label(ui, "Kept on disk");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if outline(ui, "Discard…", idle && open && !self.recording()).clicked()
-                    && let Some(path) = self.path.clone()
-                {
-                    self.asking = Some(Question::Discard(path));
-                }
-                // A file the file thread is compacting can't take a second reader: Windows
-                // refuses the rename while one holds it.
-                ui.add_enabled_ui(idle, |ui| self.kept_list(ui, name.id));
-            });
-        });
-        ui.add_space(space::S);
-        // No button's words change with what is selected: the ones after it would move.
-        ui.horizontal_wrapped(|ui| {
-            if outline(ui, "Save as…", idle && open && !self.recording()).clicked()
-                && let Some(from) = self.path.clone()
-            {
-                self.ask_file(ui.ctx(), FileAction::Save(from));
-            }
-            let comparing = self.compared.is_some();
-            // What is kept is not filled in later, so it waits for the wake-ups as well.
-            let known = |w: &Whole| w.mean().is_some() && w.wake_ups.is_some();
-            let whole = self.live.is_none() && self.whole.as_ref().is_some_and(known);
-            let compare = choice_button(face, "Compare", comparing);
-            if ui
-                .add_enabled(comparing || whole, compare)
-                .on_hover_text(if comparing {
-                    "Lets go of the recording kept to compare with."
-                } else {
-                    "Keeps this recording's figures, to compare the next one you open or make \
-                     with."
-                })
-                .on_disabled_hover_text(
-                    "Compares whole recordings, so it needs one that has ended.",
-                )
-                .clicked()
-            {
-                self.compared = match (comparing, self.whole_figures(), self.rhythm()) {
-                    (false, Some(figures), Some(rhythm)) => Some(Kept { figures, rhythm }),
-                    _ => None,
-                };
-            }
-            let why = if open && !pairs {
-                "This recording holds DIO edges only. CSV and sigrok exports need voltage and \
-                 current samples."
-            } else if self.recording() {
-                "Export once the recording stops."
-            } else {
-                "Open a recording to export it."
+        let never = AtomicBool::new(false);
+        let counts = viewer.recording(|r| {
+            let count = |&lane| {
+                r.edge_count(lane, interval.start, interval.end, &never)
+                    .ok()
             };
-            let what = if self.selection().is_some() {
-                "Exports the selection, with whole samples at its ends. Clear it to export all."
-            } else {
-                "Exports the whole recording."
-            };
-            for (words, csv) in [("Export CSV…", true), ("Export sigrok…", false)] {
-                let response = outline(ui, words, idle && exportable).on_hover_text(what);
-                if response.clicked()
-                    && let Some(from) = self.path.clone()
-                {
-                    let interval = self.selection();
-                    self.ask_file(
-                        ui.ctx(),
-                        FileAction::Export {
-                            from,
-                            csv,
-                            interval,
-                        },
-                    );
-                }
-                if idle {
-                    response.on_disabled_hover_text(why);
-                }
-            }
-        });
-    }
-
-    /// The open recording, and the ones in the record directory to open instead. A recording adds
-    /// to them until it is discarded.
-    fn kept_list(&mut self, ui: &mut Ui, name: egui::Id) {
-        let shown = if self.path.is_some() {
-            self.name()
-        } else {
-            match self.recovered.len() {
-                1 => "1 recording".to_owned(),
-                n => format!("{n} recordings"),
-            }
-        };
-        let list = egui::ComboBox::from_id_salt("bench-retained")
-            .width(ui.available_width())
-            .truncate()
-            .selected_text(text(Role::Code, shown))
-            .show_ui(ui, |ui| {
-                for path in self.recovered.clone() {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    if ui
-                        .selectable_label(self.path.as_ref() == Some(&path), text(Role::Code, name))
-                        .clicked()
-                    {
-                        self.open(path);
-                    }
-                }
-            })
-            .response
-            .labelled_by(name);
-        if let Some(path) = &self.path {
-            list.on_hover_text(path.display().to_string());
-        }
-    }
-
-    fn toolbar(&mut self, ui: &mut Ui) {
-        let rate = self.channels.as_ref().map(|c| c.rate);
-        // A recording of DIO edges alone has no trace to choose. With no recording open, only a
-        // probe that captures energy can give the graph one.
-        let trace = match &self.channels {
-            Some(channels) => channels.i.is_some(),
-            None => self
-                .status
-                .as_ref()
-                .is_some_and(|s| s.connected && s.energy),
-        };
-        ui.horizontal_wrapped(|ui| {
-            if trace {
-                for quantity in [Quantity::Current, Quantity::Voltage, Quantity::Power] {
-                    if choice(ui, quantity.word(), self.quantity == quantity).clicked()
-                        && self.quantity != quantity
-                    {
-                        self.quantity = quantity;
-                        self.state.y = Y::Fit;
-                    }
-                }
-                ui.add_space(space::M);
-            }
-            for seconds in [1, 10, 60] {
-                let Some(rate) = rate else { break };
-                let width = (seconds as f64 * rate).round() as i64;
-                let on = span(&self.state.window) == width;
-                if choice(ui, &format!("{seconds}s"), on).clicked() {
-                    self.state.window = match &self.state.window {
-                        Window::Follow { .. } => Window::Follow { span: width },
-                        // A window the user moved keeps its end.
-                        Window::At(at) => Window::At(at.end - width..at.end),
-                    };
-                }
-            }
-            // One being written has no whole yet.
-            if self.live.is_none()
-                && let Some(whole) = self.answer_now().and_then(|a| a.extent.clone())
-            {
-                let on = self.state.window == Window::At(whole.clone());
-                if choice(ui, "All", on).clicked() {
-                    self.state.window = Window::At(whole);
-                }
-            }
-            if trace || rate.is_some() {
-                ui.add_space(space::M);
-            }
-            if choice(ui, "Select", self.select_mode).clicked() {
-                self.select_mode = !self.select_mode;
-            }
-            let fitted = matches!(self.state.y, Y::Fit);
-            if (trace || self.channels.is_some()) && choice(ui, "Fit Y", fitted).clicked() {
-                self.state.y = match (fitted, &self.shown) {
-                    // Off the fit where it stands: the range drawn last frame.
-                    (true, Some(shown)) => Y::Fixed {
-                        low: shown.y.0,
-                        high: shown.y.1,
-                    },
-                    (true, None) => Y::Fit,
-                    (false, _) => Y::Fit,
-                };
-            }
-        });
-        ui.add_space(space::S);
-    }
-
-    /// The main figures over the graph: the selection's, or the visible window's without one. While
-    /// comparing, the recording's own and the ones it is compared with, which are of whole
-    /// recordings too.
-    fn headline(&mut self, ui: &mut Ui) {
-        let figures = self.figures();
-        if self.compared.is_none() {
-            if let Some(figures) = figures {
-                figures.line(ui, figures.whose, &figures.how, HOW);
-                ui.add_space(space::S);
-            }
-            return;
-        }
-        // The panel has the selection's too, so a small window goes without them here.
-        let room = ui.available_height() > 480.0;
-        if let Some(figures) = figures.filter(|_| room && self.selection().is_some()) {
-            figures.line(ui, figures.whose, &figures.how, HOW);
-        }
-        let now = self.whole_figures();
-        if let Some(now) = &now {
-            now.line(ui, now.whose, if room { &now.how } else { "" }, HOW);
-        }
-        if let Some(kept) = &self.compared {
-            let change = now
-                .and_then(|now| Some(now.mean? / kept.figures.mean?))
-                .map_or_else(String::new, change);
-            kept.figures
-                .line(ui, "Compared", &change, &kept.figures.about);
-        }
-        ui.add_space(space::S);
+            channels
+                .lanes
+                .iter()
+                .map(count)
+                .collect::<Option<Vec<u64>>>()
+        })?;
+        keep_last(&mut self.edges, (interval.clone(), counts.clone()));
+        Some(counts)
     }
 
     /// What to say of a recording that read no voltage: its flat 0 A looks like a board asleep.
@@ -2444,33 +1174,6 @@ impl Bench {
         })
     }
 
-    /// The whole recording's main figures.
-    fn whole_figures(&self) -> Option<Figures> {
-        let (whole, channels) = (self.whole.as_ref()?, self.channels.as_ref()?);
-        let mean = whole.mean();
-        let amps = |a: Option<f64>| a.map_or_else(|| "…".to_owned(), |a| si(a, "A"));
-        let how = how(whole.read_on, channels);
-        let mut about = self.name();
-        if whole.measured > 0.0 {
-            about += &format!(". {}", si(whole.volt_seconds / whole.measured, "V"));
-        }
-        if !how.is_empty() {
-            about += &format!(". {how}");
-        }
-        Some(Figures {
-            whose: "Recording",
-            values: [
-                si(channels.seconds(whole.ticks.end - whole.ticks.start), "s"),
-                amps(mean),
-                amps(whole.peak),
-                si(whole.joules, "J"),
-            ],
-            mean,
-            how,
-            about,
-        })
-    }
-
     /// The open recording's file name.
     fn name(&self) -> String {
         self.path
@@ -2481,55 +1184,6 @@ impl Bench {
             .into_owned()
     }
 
-    /// What the line over the graph says of the selection, or of the visible window without one.
-    fn figures(&mut self) -> Option<Figures> {
-        let answer = self.answer_now()?;
-        let selection = self.selection();
-        let interval = selection.clone().unwrap_or_else(|| answer.window.clone());
-        let read_on = self.read_on(&interval);
-        let channels = self.channels.as_ref()?;
-        channels.i?;
-        let (whose, statistics) = match &selection {
-            // The answer's selection is the one asked; one moved since waits for its own.
-            Some(selection) => (
-                "Selection",
-                answer
-                    .statistics
-                    .get(1)
-                    .filter(|s| s.interval == *selection),
-            ),
-            None => ("Window", answer.statistics.first()),
-        };
-        let reading = statistics.map(|s| Reading::new(s, channels));
-        let values = MAIN.map(|name| {
-            let (_, value) = READINGS
-                .iter()
-                .find(|(n, _)| *n == name)
-                .expect("a reading's name");
-            reading.as_ref().map_or_else(|| "…".to_owned(), value)
-        });
-        let how = how(read_on, channels);
-        let mut about = format!(
-            "{}, {} to {}",
-            self.name(),
-            marker_time(channels.seconds(interval.start)),
-            marker_time(channels.seconds(interval.end))
-        );
-        if let Some(volts) = reading.as_ref().and_then(|r| r.voltage?.mean()) {
-            about += &format!(". {}", si(volts, "V"));
-        }
-        if !how.is_empty() {
-            about += &format!(". {how}");
-        }
-        Some(Figures {
-            whose,
-            values,
-            mean: reading.and_then(|r| r.current?.mean()),
-            how,
-            about,
-        })
-    }
-
     /// The range that read `interval`, from a finished recording's index. A recording still being
     /// written would read its edges every frame.
     fn read_on(&mut self, interval: &Range<i64>) -> Option<ReadOn> {
@@ -2537,157 +1191,15 @@ impl Bench {
         if self.live.is_some() {
             return None;
         }
-        if let Some((at, read)) = &self.read_on
-            && at == interval
-        {
+        if let Some((_, read)) = self.read_on.iter().find(|(at, _)| at == interval) {
             return *read;
         }
         let read = self
             .viewer
             .as_ref()?
             .recording(|r| ReadOn::over(r, low, interval));
-        self.read_on = Some((interval.clone(), read));
+        keep_last(&mut self.read_on, (interval.clone(), read));
         read
-    }
-
-    fn graph(&mut self, ui: &mut Ui) {
-        let face = style::face(ui.ctx());
-        self.toolbar(ui);
-        self.headline(ui);
-        if let Some(why) = self.unpowered() {
-            edged(ui, style::Status::Attention, why);
-            ui.add_space(space::S);
-        }
-        let (Some(viewer), Some(channels)) = (self.viewer.clone(), self.channels.as_ref()) else {
-            let size = vec2(
-                ui.available_width(),
-                (ui.available_height() - 100.0).max(160.0),
-            );
-            Frame::new()
-                .fill(face.surface)
-                .stroke(Stroke::new(1.0, face.hair))
-                .corner_radius(CornerRadius::same(style::RADIUS))
-                .show(ui, |ui| {
-                    ui.set_min_size(size);
-                    ui.set_max_size(size);
-                    ui.centered_and_justified(|ui| {
-                        ui.label(
-                            text(
-                                Role::Body,
-                                if self.path.is_some() {
-                                    "Loading the recording…"
-                                } else if self
-                                    .status
-                                    .as_ref()
-                                    .is_some_and(|s| s.connected && (s.energy || s.dio_stream))
-                                {
-                                    "Start a recording, or open one."
-                                } else {
-                                    "Open a recording."
-                                },
-                            )
-                            .color(face.ink_2),
-                        );
-                    });
-                });
-            ui.add_space(space::S);
-            self.files(ui);
-            return;
-        };
-        let palette = palette(face);
-        let trace = channels.trace(self.quantity);
-        let lanes = channels.lanes.clone();
-        let under_range = trace.zip(channels.under).map(|(trace, channel)| Flag {
-            trace,
-            channel,
-            word: Some("under range"),
-        });
-        let high_range_only = channels.high_range_only;
-        let i = channels.i;
-        let now = self.now();
-        let mut extras = Extras::default();
-        extras.marker_list = Some((self.marker_after, MARKER_PAGE));
-        extras.successor_of = self.marker_selected;
-        let top = ui.cursor().top();
-        let width = self.window_width();
-        let fitted = matches!(self.state.y, Y::Fit);
-        // `Notes::Annotated` keeps what it finds in a graph's first frame, before a live
-        // recording's first marker.
-        let notes = if viewer.recording(|r| r.annotated()) {
-            Notes::Always
-        } else {
-            Notes::Never
-        };
-        let graph = match trace {
-            Some(trace) => Graph::new(&viewer, &mut self.state, &palette, trace)
-                .flags(under_range.as_slice())
-                .include_zero(true),
-            None => Graph::lanes_only(&viewer, &mut self.state, &palette),
-        }
-        .lanes(&lanes)
-        .extras(extras)
-        .notes(notes)
-        .value_gestures(!fitted)
-        .cursors(&mut self.cursors)
-        .cursor_statistics(true)
-        .cursor_clicks(false)
-        .drag_sets_cursors(self.select_mode)
-        .now(now)
-        .motion(motion(ui.ctx()));
-        let least = graph.least_height(ui.ctx());
-        let room = ui.available_height() - self.footer;
-        // The overview strip goes before the trace drops under its room.
-        let strip = if trace.is_some() && room - STRIP - space::S >= least + TRACE_ROOM {
-            STRIP + space::S
-        } else {
-            0.0
-        };
-        let height = (room - strip).max(least).max(160.0);
-        let response = ui.add(graph.height(height));
-        self.shown = Graph::shown(&response);
-        // The graph zooms in on a marker clicked in its lane. Here it centres, as in the list.
-        if let Some(clicked) = self.shown.as_ref().and_then(|s| s.clicked_note.clone())
-            && let Some(cursor) = clicked.cursor
-        {
-            self.pick_marker(cursor, clicked.id, width);
-        }
-        if strip > 0.0 {
-            ui.add_space(space::S);
-            ui.add(
-                Strip::new(&viewer, &mut self.state, &palette)
-                    .include_zero(true)
-                    .now(now)
-                    .height(STRIP),
-            );
-        }
-        if high_range_only {
-            ui.label(
-                text(
-                    Role::Body,
-                    "This capture held the high range: currents under about 0.65 mA read unreliably",
-                )
-                .color(face.ink_2),
-            );
-        }
-        let (lost, dio_losses) = self.losses(&viewer, i, &lanes);
-        if lost > 0 {
-            ui.label(
-                text(Role::Body, format!("{lost} samples lost in this recording"))
-                    .color(face.attention_ink),
-            );
-        }
-        if dio_losses > 0 {
-            let words = self.dio_loss_words(&viewer, dio_losses, &lanes);
-            ui.label(text(Role::Body, words).color(face.attention_ink));
-        }
-        ui.add_space(space::S);
-        self.files(ui);
-        // What follows the graph, measured each frame so the graph leaves room for it.
-        let footer = ui.cursor().top() - top - height - strip + space::S;
-        if (footer - self.footer).abs() > 0.5 {
-            self.footer = footer;
-            ui.ctx().request_repaint();
-        }
     }
 
     /// Pairs lost, and losses of DIO changes: counted by the worker while the recording is
@@ -2705,11 +1217,7 @@ impl Bench {
     /// What the line under the graph says of `losses` losses of DIO changes: how many, and in a
     /// finished recording when and for how long.
     fn dio_loss_words(&mut self, viewer: &Viewer, losses: u64, lanes: &[usize]) -> String {
-        let times = match losses {
-            1 => "once".to_owned(),
-            2 => "twice".to_owned(),
-            n => format!("{n} times"),
-        };
+        let times = times(losses);
         let (None, Some(&lane), Some(channels)) = (&self.live, lanes.first(), &self.channels)
         else {
             return format!("DIO changes lost {times}");
@@ -2868,11 +1376,6 @@ fn what(unit: &Unit) -> String {
     what.join(", ")
 }
 
-/// A unit as the open unit list shows it: who it is, its board and what it runs.
-fn entry(unit: &Unit) -> String {
-    format!("{} · {}", who(unit), what(unit))
-}
-
 /// Why Bench can do nothing with `unit`, and whether an update under Units changes that. Every
 /// board Bench takes has DIO pins, so a unit without them is refused for that.
 fn refusal(unit: &Unit) -> Option<(String, bool)> {
@@ -2993,9 +1496,6 @@ fn palette(face: &style::Face) -> Palette {
     p.trace = Some(face.series_verge);
     p
 }
-
-/// The left panel's width, the Units view's.
-const SIDE: f32 = 300.0;
 
 /// A marker's time in seconds, to the microsecond, without trailing zeros: "1.4 s".
 fn marker_time(seconds: f64) -> String {
@@ -3132,6 +1632,23 @@ fn change(ratio: f64) -> String {
     } else {
         format!("Mean now {:.1} % lower", -percent)
     }
+}
+
+/// "once", "twice", "3 times".
+fn times(n: u64) -> String {
+    match n {
+        1 => "once".to_owned(),
+        2 => "twice".to_owned(),
+        n => format!("{n} times"),
+    }
+}
+
+/// Keeps `new` with the ones asked before it: what a frame shows is asked again in the next.
+fn keep_last<T>(kept: &mut Vec<T>, new: T) {
+    if kept.len() >= 6 {
+        kept.remove(0);
+    }
+    kept.push(new);
 }
 
 /// The range that read some samples and the jumpers' setting.

@@ -25,36 +25,34 @@ const DRAWN: f32 = 300.0;
 /// How long a window rests before Back goes to it.
 const RESTS: f64 = 0.4;
 
-/// The columns of the shelf's second table, by their names in `READINGS`.
-const SHELF: [&str; 8] = [
+/// The figures of a stretch, by their names in `READINGS`.
+const FIGURES: [&str; 8] = [
     "duration", "mean", "min", "peak", "voltage", "power", "charge", "energy",
 ];
-type Line = [String; SHELF.len()];
 /// How wide the shelf has to be to say it all in one table.
 const ONE_TABLE: f32 = 1480.0;
+const LIFE: &str = "At the average current over whole wake-up periods. A part of one at the end \
+                    would count its wake-up for all of it, or miss it.";
+const WAKES: &str = "Found in the current once the recording has ended. A wake-up starts where it \
+                     passes the recording's average, and ends halfway back to what the board draws \
+                     in between. These are averages over all of them.";
 
 /// A row of the shelf: what the board did over a recording or a part of one.
-struct Row {
+#[derive(Clone)]
+pub(super) struct Row {
     whose: &'static str,
-    /// Which recording it is, and on which range it was read.
+    /// Which recording it is or which part, and on which range it was read.
     about: String,
+    /// The current on average.
+    mean: Option<f64>,
     /// None where there is nothing to say of how the board sleeps.
     rhythm: Option<Rhythm>,
-    figures: Line,
-    note: String,
+    figures: Vec<String>,
+    /// The seconds no sample covers.
+    unmeasured: Option<f64>,
 }
 
 impl Row {
-    fn part(whose: &'static str, rhythm: Option<Rhythm>, figures: Line) -> Self {
-        Self {
-            whose,
-            about: String::new(),
-            rhythm,
-            figures,
-            note: String::new(),
-        }
-    }
-
     /// Its battery life and wake-ups. The wake-ups whose longest the user asks to see, where it
     /// `shows` that.
     fn sleeps(&self, ui: &mut Ui, battery: f64, shows: bool, wakes: bool) -> Option<Cycle> {
@@ -66,24 +64,50 @@ impl Row {
             return None;
         };
         let life = rhythm.mean.map(|mean| battery_life(battery, mean));
-        figure(ui, life.as_deref().unwrap_or("–"), true);
+        figure(ui, life.as_deref().unwrap_or("–"));
         let mut asked = None;
         for (name, value) in wakes {
             match rhythm.cycle {
-                None => figure(ui, "…", true),
-                Some(None) => figure(ui, "–", true),
+                None => figure(ui, "…"),
+                Some(None) => figure(ui, "–"),
                 Some(Some(cycle)) if *name == "Longest" && shows => {
                     let says = format!("Shows it, at {:.2} s.", cycle.longest_at);
-                    let by = link(ui, &value(&cycle)).on_hover_text(says);
+                    let by = link(ui, Role::Figures, &value(&cycle)).on_hover_text(says);
                     if named(by, "Show the longest").clicked() {
                         asked = Some(cycle);
                     }
                 }
-                Some(Some(cycle)) => figure(ui, &value(&cycle), true),
+                Some(Some(cycle)) => figure(ui, &value(&cycle)),
             }
         }
         asked
     }
+}
+
+const A_TO_B: &str = "A to B";
+
+/// A recording of pins' figures: how `long` it is, and how often each pin changed.
+fn pin_line(long: String, changes: Option<Vec<u64>>, channels: &Channels) -> Vec<String> {
+    let count = |k: usize| {
+        let count = changes.as_ref().and_then(|counts| counts.get(k));
+        count.map_or_else(|| "…".to_owned(), ToString::to_string)
+    };
+    let counts = (0..channels.pins.len()).map(count);
+    std::iter::once(long).chain(counts).collect()
+}
+
+/// Why this probe records no current.
+fn pins_only(status: &Status) -> Option<&'static str> {
+    Some(match status.board {
+        _ if status.energy => return None,
+        Some(BoardKind::Pro) => {
+            "This Pro has no measuring circuit fitted, so it records its pins only."
+        }
+        _ => {
+            "A standalone MCU-Link records its DIO pins. Measuring current and powering your board \
+             need a Pro."
+        }
+    })
 }
 
 /// What drops down from a control.
@@ -97,6 +121,8 @@ enum Open {
     Pins,
     Probe,
     Markers,
+    /// Where A and B stand.
+    Ends,
 }
 
 /// What the page keeps from frame to frame.
@@ -106,8 +132,6 @@ pub(super) struct Page {
     rows: Vec<Quantity>,
     traces: Vec<TraceState>,
     shelf: bool,
-    /// The figures of the recording kept to compare with.
-    kept: Option<Line>,
     trail: Trail,
     /// The recordings in the list, in small; None for one that can't be read.
     small: HashMap<PathBuf, Option<Small>>,
@@ -121,7 +145,6 @@ impl Default for Page {
             rows: vec![Quantity::Current],
             traces: Vec::new(),
             shelf: true,
-            kept: None,
             trail: Trail::default(),
             small: HashMap::new(),
             reading: None,
@@ -266,8 +289,7 @@ impl Bench {
             .show(ui, |ui| {
                 self.foot(ui, units, chosen.as_ref(), selected, backend)
             });
-        let pairs = self.channels.as_ref().is_some_and(|c| c.i.is_some());
-        if self.page.shelf && self.viewer.is_some() && pairs {
+        if self.page.shelf && self.viewer.is_some() && self.channels.is_some() {
             egui::Panel::bottom("bench-shelf")
                 .resizable(false)
                 .frame(
@@ -359,7 +381,7 @@ impl Bench {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 self.probe(ui, units, chosen, selected);
-                if self.channels.as_ref().is_some_and(|c| c.i.is_some()) {
+                if self.channels.is_some() {
                     apart(ui);
                     self.life(ui);
                     self.markers_entry(ui);
@@ -408,7 +430,16 @@ impl Bench {
         if main_button(ui, words, Sign::Dot, why).clicked() {
             self.start(backend);
         }
-        if !status.energy || status.capturing {
+        if !status.energy {
+            return;
+        }
+        if status.capturing {
+            let rate = status
+                .running_rate
+                .map(|rate| format!(" at {}/s", thousands(rate)));
+            let words = format!("Started elsewhere{}", rate.unwrap_or_default());
+            ui.add_space(8.0);
+            ui.label(text(Role::Body, words).color(face.ink_2));
             return;
         }
         let range = match self.ranges {
@@ -576,7 +607,7 @@ impl Bench {
         let face = style::face(ui.ctx());
         let Some(state) = &status.dio else {
             if let Some(why) = &status.dio_reason {
-                quiet(ui, &why.to_string());
+                quiet(ui, &format!("{why} A recording has none either."));
             }
             return;
         };
@@ -692,23 +723,92 @@ impl Bench {
         let words = if total == 1 { "marker" } else { "markers" };
         let count = total.to_string();
         let open = self.page.open == Some(Open::Markers);
-        let by = entry(
-            ui,
-            Some(Mark::Note),
-            &[(&count, true), (words, false)],
-            true,
-            open,
-        );
+        // In a small window the count stands alone.
+        let bits = [(&*count, true), (words, false)];
+        let shown = if ui.available_width() < 130.0 { 1 } else { 2 };
+        let by = entry(ui, Some(Mark::Note), &bits[..shown], true, open);
+        let by = named(by, &format!("{count} {words}"));
         self.sheet(
             ui,
             &by,
             Open::Markers,
             "Markers",
             Stands::Under,
-            |b, ui, _| {
-                b.markers(ui);
+            |b, ui, p| {
+                b.markers_sheet(ui, p);
             },
         );
+    }
+
+    fn markers_sheet(&mut self, ui: &mut Ui, p: &Palette) {
+        let (Some(answer), Some(channels)) = (self.answer_now(), self.channels.as_ref()) else {
+            return;
+        };
+        let Some(page) = answer.markers.list.as_ref() else {
+            return;
+        };
+        let losses = self.marker_losses();
+        if losses > 0 {
+            let words = format!(
+                "The probe lost markers {}. Some are missing.",
+                times(losses)
+            );
+            edged(ui, style::Status::Attention, &words);
+            ui.add_space(space::S);
+        }
+        let mut picked = None;
+        ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for marker in &page.entries {
+                let a = &marker.annotation;
+                // The probe lost markers just before this one.
+                if a.kind.as_deref() == Some("marker-after-loss") {
+                    let words = text(Role::Label, "Markers lost here").color(p.attention_ink);
+                    ui.label(words);
+                }
+                let at = marker_time(channels.seconds(marker.cursor.tick));
+                let number = a.values.as_ref().and_then(|v| v.get("number")).cloned();
+                let on = self.marker_selected == Some(marker.cursor);
+                let says: Vec<String> = number.into_iter().chain(a.label.clone()).collect();
+                if marker_line(ui, &at, &says.join(" · "), on).clicked() {
+                    picked = Some((marker.cursor, a.id.clone()));
+                }
+            }
+        });
+        if let Some((cursor, id)) = picked {
+            self.pick_marker(cursor, id, self.window_width());
+        }
+        let next = page.next;
+        let successor = answer
+            .markers
+            .successor
+            .as_ref()
+            .filter(|(of, _)| Some(*of) == self.marker_selected);
+        ui.add_space(space::S);
+        sheet::group(ui, p, |ui| {
+            let off = match (self.marker_selected, successor) {
+                (None, _) => Some("Pick a marker first."),
+                (_, Some((_, None))) => Some("It is the last one."),
+                _ => None,
+            };
+            let measure = Entry::new(Mark::Ruler, "Measure from it to the next one").off(off);
+            if measure.show(ui, p)
+                && let (Some(start), Some((_, Some(end)))) = (self.marker_selected, successor)
+            {
+                self.select(start.tick..end.cursor.tick);
+            }
+            if next.is_some() {
+                let words = format!("Show the next {MARKER_PAGE}");
+                if Entry::new(Mark::After, &words).show(ui, p) {
+                    self.marker_after = next;
+                }
+            }
+            if self.marker_after.is_some()
+                && Entry::new(Mark::Before, "Back to the first ones").show(ui, p)
+            {
+                self.marker_after = None;
+            }
+        });
     }
 
     fn probe(
@@ -753,6 +853,18 @@ impl Bench {
         }
         let Some(unit) = chosen else { return };
         ui.add_space(space::S);
+        let status = self.status.as_ref().filter(|s| s.connected);
+        if let Some(why) = status.and_then(pins_only) {
+            quiet(ui, why);
+            ui.add_space(space::S);
+        }
+        if let Some(EnergyTotal::Total(total)) = status.and_then(|s| s.total.as_ref()) {
+            let energy = si(total.energy_nanojoules as f64 * 1e-9, "J");
+            let samples = total.integrated_pairs;
+            let words = format!("It has counted {energy} over {samples} samples since the start.");
+            quiet(ui, &words);
+            ui.add_space(space::S);
+        }
         sheet::group(ui, p, |ui| {
             if unit.takes_restart() && !self.stopped {
                 let off = recording.then_some("Stop recording first.");
@@ -761,7 +873,7 @@ impl Bench {
                     self.asking = Some(Question::Restart);
                 }
             }
-            if let Some(status) = self.status.as_ref().filter(|s| s.connected && s.energy) {
+            if let Some(status) = status.filter(|s| s.energy) {
                 calibration(ui, status);
             }
         });
@@ -878,11 +990,11 @@ impl Bench {
             Notes::Never
         };
         let mut tools = CursorTools::default();
-        tools.measure = channels.i.map(|_| self.page.shelf);
+        tools.measure = Some(self.page.shelf);
         let mut overview = Overview::default();
         overview.leads = self.page.trail.leads();
         let height = ui.available_height();
-        let width = self.window_width();
+        let (before, width) = (self.state.window.clone(), self.window_width());
         let has_trace = !traces.is_empty();
         let mut graph = Graph::traces(&viewer, &mut self.state, &p, &mut self.page.traces)
             .lanes(&lanes)
@@ -926,6 +1038,8 @@ impl Bench {
         if let Some(clicked) = clicked
             && let Some(cursor) = clicked.cursor
         {
+            // The graph zooms in on it. Here it moves to the middle, as from the list.
+            self.state.window = before;
             self.pick_marker(cursor, clicked.id, width);
         }
         if let Some(corner) = corner {
@@ -960,6 +1074,14 @@ impl Bench {
         let pairs = self.channels.as_ref().is_some_and(|c| c.i.is_some());
         let no_pairs = (!pairs).then_some("It needs a current, and this has pins only.");
         let comparing = self.compared.is_some();
+        if let Some(path) = &self.path {
+            let read = (self.whole.as_ref().zip(self.channels.as_ref()))
+                .map(|(whole, channels)| how(whole.read_on, channels))
+                .filter(|how| !how.is_empty())
+                .map_or_else(String::new, |how| format!("\n{how}"));
+            quiet(ui, &format!("{}{read}", path.display()));
+            ui.add_space(space::S);
+        }
         ui.spacing_mut().item_spacing.y = 0.0;
         let what = if self.selection().is_some() {
             "A to B"
@@ -1004,11 +1126,7 @@ impl Bench {
             .off(busy.or(no_pairs))
             .waits(!comparing && !whole);
         if compare.show(ui, p) {
-            self.page.kept = self.whole_line().filter(|_| !comparing);
-            self.compared = match (comparing, self.whole_figures(), self.rhythm()) {
-                (false, Some(figures), Some(rhythm)) => Some(Kept { figures, rhythm }),
-                _ => None,
-            };
+            self.compared = self.whole_row().filter(|_| !comparing);
         }
         let discard = Entry::new(Mark::Bin, "Delete it…").off(busy).waits(!idle);
         if discard.show(ui, p) {
@@ -1117,6 +1235,10 @@ impl Bench {
                         },
                     );
                     ui.add_space(space::S);
+                    if let Some(why) = status.and_then(pins_only) {
+                        quiet(ui, why);
+                        ui.add_space(space::S);
+                    }
                 }
                 ScrollArea::vertical()
                     .max_height(most)
@@ -1213,61 +1335,30 @@ impl Bench {
         let edge = ui.max_rect().expand2(vec2(20.0, 12.0));
         ui.painter()
             .hline(edge.x_range(), edge.top(), Stroke::new(1.0, face.hair));
-        let Some(answer) = self.answer_now() else {
+        let rows = self.shelf_rows();
+        let (Some(whole), Some(channels)) = (rows.first(), &self.channels) else {
             quiet(ui, "Reading…");
             return;
         };
-        let (Some(whole), Some(rhythm)) = (self.whole_figures(), self.rhythm()) else {
-            quiet(ui, "Reading…");
-            return;
+        let names: Vec<String> = if channels.i.is_some() {
+            FIGURES.map(sentence_case).to_vec()
+        } else {
+            let changes = channels.pins.iter().map(|pin| format!("{pin} changes"));
+            std::iter::once("Duration".to_owned())
+                .chain(changes)
+                .collect()
         };
-        let Some(channels) = &self.channels else {
-            return;
-        };
-        let of = |statistics: Option<&Statistics>| {
-            let reading = statistics.map(|s| Reading::new(s, channels));
-            SHELF.map(|name| {
-                let value = READINGS.iter().find(|(n, _)| *n == name);
-                let value = value.expect("a reading's name").1;
-                reading.as_ref().map_or_else(|| "…".to_owned(), value)
-            })
-        };
-        let mut rows = Vec::new();
-        rows.extend(self.whole_line().map(|figures| Row {
-            whose: "Recording",
-            about: whole.about,
-            rhythm: Some(rhythm),
-            figures,
-            note: whole.how,
-        }));
-        if let (Some(kept), Some(figures)) = (&self.compared, &self.page.kept) {
-            let ratio = whole
-                .mean
-                .zip(kept.figures.mean)
-                .map(|(now, then)| now / then);
-            rows.push(Row {
-                whose: "Compared",
-                about: kept.figures.about.clone(),
-                rhythm: Some(kept.rhythm),
-                figures: figures.clone(),
-                note: ratio.map_or_else(String::new, change),
-            });
-        }
-        // The whole recording in view says nothing new.
-        let window = answer.statistics.first();
-        if window.is_some_and(|s| answer.extent.as_ref() != Some(&s.interval)) {
-            rows.push(Row::part("In view", None, of(window)));
-        }
-        if let Some(selection) = self.selection() {
-            let part = answer.statistics.get(1);
-            let part = part.filter(|s| s.interval == selection);
-            let rhythm = self.rhythm_of(&selection);
-            rows.push(Row::part("A to B", rhythm, of(part)));
-        }
-        // Wake-ups have their columns once there are any.
+        // Wake-ups have their columns once there are any, and so has time that wasn't measured. A
+        // window that follows a recording runs a little ahead of it.
+        let sleeps = channels.i.is_some();
         let wakes =
             (rows.iter()).any(|row| row.rhythm.is_some_and(|r| r.cycle.flatten().is_some()));
+        let missing = |row: &Row| row.unmeasured.is_some_and(|s| s > 0.0);
+        let holes = missing(whole) || (self.live.is_none() && rows.iter().any(missing));
+        let note = (rows.iter().find(|row| row.whose == "Compared"))
+            .and_then(|kept| Some(change(whole.mean? / kept.mean?)));
         let mut longest = None;
+        let mut ends = None;
         let battery = &mut self.battery;
         let mut table = |ui: &mut Ui, sleeps: bool, figures: bool| {
             let id = ("shelf", sleeps, figures);
@@ -1278,30 +1369,35 @@ impl Bench {
                     if sleeps {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            let name = label(ui, "Battery");
+                            let name = label(ui, "Battery").on_hover_text(LIFE);
                             let field = egui::DragValue::new(battery).range(1.0..=1e6);
                             ui.add(field.max_decimals(1).suffix(" mAh"))
                                 .labelled_by(name.id);
                         });
                         for (name, _) in RHYTHM.iter().filter(|_| wakes) {
-                            label(ui, name);
+                            label(ui, name).on_hover_text(WAKES);
                         }
                     }
                     if figures {
-                        for name in SHELF {
-                            label(ui, &sentence_case(name));
+                        for name in &names {
+                            label(ui, name);
+                        }
+                        if holes {
+                            label(ui, "Unmeasured");
                         }
                     }
                     ui.end_row();
                     for row in rows.iter().filter(|row| figures || row.rhythm.is_some()) {
-                        let whose = label(ui, row.whose);
-                        let about = match (row.about.is_empty(), row.note.is_empty()) {
-                            (true, _) => String::new(),
-                            (_, true) => row.about.clone(),
-                            _ => format!("{}\n{}", row.about, row.note),
+                        let whose = if row.whose == A_TO_B && figures {
+                            let by = link(ui, Role::Label, row.whose);
+                            let by = named(by, "A and B");
+                            ends = Some(by.clone());
+                            by
+                        } else {
+                            label(ui, row.whose)
                         };
-                        if !about.is_empty() {
-                            whose.on_hover_text(about);
+                        if !row.about.is_empty() {
+                            whose.on_hover_text(&row.about);
                         }
                         if sleeps {
                             let shows = row.whose != "Compared";
@@ -1311,18 +1407,26 @@ impl Bench {
                         }
                         if figures {
                             for words in &row.figures {
-                                figure(ui, words, true);
+                                figure(ui, words);
                             }
-                        }
-                        if figures && row.whose == "Compared" {
-                            ui.label(text(Role::Label, &row.note).color(face.ink_2));
+                            if holes {
+                                let (words, ink) = match row.unmeasured {
+                                    Some(s) if s > 0.0 => (si(s, "s"), face.attention_ink),
+                                    Some(_) => ("none".to_owned(), face.ink_2),
+                                    None => ("…".to_owned(), face.ink),
+                                };
+                                ui.label(text(Role::Figures, words).color(ink));
+                            }
+                            if let Some(note) = note.as_ref().filter(|_| row.whose == "Compared") {
+                                ui.label(text(Role::Label, note).color(face.ink_2));
+                            }
                         }
                         ui.end_row();
                     }
                 });
         };
         if !wakes || ui.available_width() >= ONE_TABLE {
-            table(ui, true, true);
+            table(ui, sleeps, true);
         } else {
             table(ui, true, false);
             ui.add_space(space::S);
@@ -1331,23 +1435,155 @@ impl Bench {
         if let Some(cycle) = longest {
             self.show_longest(&cycle);
         }
+        if let Some(by) = ends {
+            self.sheet(ui, &by, Open::Ends, "A and B", Stands::Under, |b, ui, p| {
+                b.ends_sheet(ui, p);
+            });
+        }
     }
 
-    /// The whole recording's figures, in the order of `SHELF`.
-    fn whole_line(&self) -> Option<Line> {
+    /// The shelf's rows, the whole recording first; none until it is read.
+    fn shelf_rows(&mut self) -> Vec<Row> {
+        let (Some(answer), Some(whole)) = (self.answer_now(), self.whole_row()) else {
+            return Vec::new();
+        };
+        let mut rows = vec![whole];
+        let pairs = self.channels.as_ref().is_some_and(|c| c.i.is_some());
+        rows.extend(self.compared.clone().filter(|_| pairs).map(|kept| Row {
+            whose: "Compared",
+            ..kept
+        }));
+        // The whole recording in view says nothing new.
+        let window = answer.statistics.first();
+        if let Some(window) = window.filter(|s| answer.extent.as_ref() != Some(&s.interval)) {
+            rows.extend(self.part("In view", &window.interval, Some(window)));
+        }
+        if let [Some(a), Some(b)] = self.cursors.ticks() {
+            let part = a.min(b)..a.max(b);
+            let read = answer.statistics.get(1).filter(|s| s.interval == part);
+            rows.extend(self.part(A_TO_B, &part, read));
+        }
+        rows
+    }
+
+    /// The row of `part` of the recording, from what was `read` of it.
+    fn part(
+        &mut self,
+        whose: &'static str,
+        part: &Range<i64>,
+        read: Option<&Statistics>,
+    ) -> Option<Row> {
+        let range = self.read_on(part);
+        let changes = self.pin_changes(part);
+        let channels = self.channels.as_ref()?;
+        let long = si(channels.seconds(part.end - part.start), "s");
+        let reading = read.map(|s| Reading::new(s, channels));
+        let current = reading.as_ref().and_then(|r| r.current);
+        let figures = if channels.i.is_none() {
+            pin_line(long, changes, channels)
+        } else if part.is_empty() {
+            vec!["–".to_owned(); FIGURES.len()]
+        } else {
+            let value = |name| {
+                let value = READINGS.iter().find(|(n, _)| *n == name);
+                let value = value.expect("a reading's name").1;
+                reading.as_ref().map_or_else(|| "…".to_owned(), value)
+            };
+            FIGURES.map(value).to_vec()
+        };
+        let [from, to] = [part.start, part.end].map(|at| marker_time(channels.seconds(at)));
+        let how = how(range, channels);
+        Some(Row {
+            whose,
+            about: [format!("{from} to {to}"), how].join("\n"),
+            mean: current.and_then(ChannelStatistics::mean),
+            rhythm: self.rhythm_of(part).filter(|_| whose == A_TO_B),
+            figures,
+            // Time outside the recording counts too: the duration is all of the part.
+            unmeasured: current.map(|c| c.unmeasured(part, part).as_f64() / channels.rate),
+        })
+    }
+
+    /// The whole recording's row.
+    fn whole_row(&mut self) -> Option<Row> {
+        let about = self.name();
+        if self.channels.as_ref()?.i.is_none() {
+            let extent = self.answer_now()?.extent.clone()?;
+            let changes = self.pin_changes(&extent);
+            let channels = self.channels.as_ref()?;
+            let long = si(channels.seconds(extent.end - extent.start), "s");
+            return Some(Row {
+                whose: "Recording",
+                about,
+                mean: None,
+                rhythm: None,
+                figures: pin_line(long, changes, channels),
+                unmeasured: None,
+            });
+        }
         let (whole, channels) = (self.whole.as_ref()?, self.channels.as_ref()?);
         let over = |of: f64| (whole.measured > 0.0).then_some(of / whole.measured);
         let words = |value: Option<f64>, unit| value.map_or("…".to_owned(), |v| si(v, unit));
-        Some([
-            si(channels.seconds(whole.ticks.end - whole.ticks.start), "s"),
-            words(whole.mean(), "A"),
-            words(whole.least, "A"),
-            words(whole.peak, "A"),
-            words(over(whole.volt_seconds), "V"),
-            words(over(whole.joules), "W"),
-            si(whole.coulombs, "C"),
-            si(whole.joules, "J"),
-        ])
+        let long = channels.seconds(whole.ticks.end - whole.ticks.start);
+        let missing = long - whole.measured;
+        Some(Row {
+            whose: "Recording",
+            about: [about, how(whole.read_on, channels)].join("\n"),
+            mean: whole.mean(),
+            rhythm: self.rhythm(),
+            figures: vec![
+                si(long, "s"),
+                words(whole.mean(), "A"),
+                words(whole.least, "A"),
+                words(whole.peak, "A"),
+                words(over(whole.volt_seconds), "V"),
+                words(over(whole.joules), "W"),
+                si(whole.coulombs, "C"),
+                si(whole.joules, "J"),
+            ],
+            // Less than a tick is what the sums round off.
+            unmeasured: Some(if missing * channels.rate < 1.0 {
+                0.0
+            } else {
+                missing
+            }),
+        })
+    }
+
+    /// Where A and B stand, to be typed exactly.
+    fn ends_sheet(&mut self, ui: &mut Ui, p: &Palette) {
+        let (Some(channels), [Some(a), Some(b)]) = (&self.channels, self.cursors.ticks()) else {
+            return;
+        };
+        let mut ends = [a.min(b), a.max(b)].map(|at| channels.seconds(at));
+        let mut typed = false;
+        egui::Grid::new("bench-ends")
+            .num_columns(2)
+            .spacing(vec2(space::M, space::S))
+            .show(ui, |ui| {
+                for (name, end) in ["From", "To"].into_iter().zip(&mut ends) {
+                    let name = label(ui, name);
+                    let field = egui::DragValue::new(end).speed(0.001).max_decimals(6);
+                    let field = ui.add(field.suffix(" s")).labelled_by(name.id);
+                    typed |= field.changed();
+                    ui.end_row();
+                }
+            });
+        if typed {
+            let [a, b] = ends.map(|at| channels.ticks(at));
+            place(&mut self.cursors, a.min(b)..a.max(b));
+        }
+        ui.add_space(space::S);
+        let part = self.cursors.stretch();
+        let none = part.is_none().then_some("A and B stand at the same time.");
+        if Entry::new(Mark::Find, "Zoom to it").off(none).show(ui, p)
+            && let Some(part) = part
+        {
+            self.state.window = Window::At(part);
+        }
+        if Entry::new(Mark::Shut, "Take A and B away").show(ui, p) {
+            self.cursors.clear();
+        }
     }
 
     // Questions, each in a dialog.
@@ -1733,15 +1969,37 @@ fn line(
     by
 }
 
+/// A marker in the list: when it came, and what it says.
+fn marker_line(ui: &mut Ui, at: &str, says: &str, on: bool) -> Response {
+    let face = style::face(ui.ctx());
+    let (rect, by) = ui.allocate_exact_size(vec2(ui.available_width(), TALL), Sense::click());
+    wash(ui, rect.expand2(vec2(8.0, 0.0)), &by, on);
+    let piece = |words: &str, role, ink| {
+        let words = egui::WidgetText::from(text(role, words).color(ink));
+        let truncate = Some(egui::TextWrapMode::Truncate);
+        words.into_galley(ui, truncate, rect.width() - 110.0, egui::TextStyle::Body)
+    };
+    for (x, words) in [
+        (0.0, piece(at, Role::Figures, face.ink)),
+        (110.0, piece(says, Role::Body, face.ink_2)),
+    ] {
+        let at = pos2(rect.left() + x, rect.center().y - words.size().y / 2.0);
+        ui.painter().galley(at, words, face.ink);
+    }
+    let name = format!("{at} · {says}");
+    by.widget_info(|| WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, &name));
+    by
+}
+
 fn quiet(ui: &mut Ui, words: &str) {
     let ink = style::face(ui.ctx()).ink_2;
     ui.add(egui::Label::new(text(Role::Body, words).color(ink)).wrap());
 }
 
-/// A figure that leads to what it is of.
-fn link(ui: &mut Ui, words: &str) -> Response {
+/// Words that lead to what they say.
+fn link(ui: &mut Ui, role: Role, words: &str) -> Response {
     let face = style::face(ui.ctx());
-    let rich = text(Role::Figures, words).color(face.ink);
+    let rich = text(role, words).color(face.ink);
     let by = ui.add(egui::Label::new(rich).sense(Sense::click()));
     let y = by.rect.bottom() - 0.5;
     let ink = if by.hovered() || by.has_focus() {
@@ -1754,9 +2012,8 @@ fn link(ui: &mut Ui, words: &str) -> Response {
     by.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn figure(ui: &mut Ui, words: &str, strong: bool) {
-    let face = style::face(ui.ctx());
-    let ink = if strong { face.ink } else { face.ink_2 };
+fn figure(ui: &mut Ui, words: &str) {
+    let ink = style::face(ui.ctx()).ink;
     ui.label(text(Role::Figures, words).color(ink));
 }
 

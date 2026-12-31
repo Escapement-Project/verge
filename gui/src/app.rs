@@ -575,11 +575,6 @@ pub(crate) fn choice_button(face: &Face, words: &str, chosen: bool) -> egui::But
     }
 }
 
-pub(crate) fn choice(ui: &mut Ui, words: &str, chosen: bool) -> egui::Response {
-    let face = style::face(ui.ctx());
-    ui.add(choice_button(face, words, chosen))
-}
-
 /// The name of a page of the window, underlined while it shows.
 fn tab(ui: &mut Ui, words: &str, shows: bool, enabled: bool) -> egui::Response {
     let face = style::face(ui.ctx());
@@ -1435,9 +1430,20 @@ impl VergeApp {
                         Some(Ok(release)) => ("Newest", &*release.tag),
                         Some(Err(_)) => ("No release found", ""),
                     };
-                    ui.label(text(Role::Code, tag).color(face.ink));
-                    ui.label(text(Role::Label, words).color(face.ink_2))
-                        .on_hover_text(self.config.repo.to_string());
+                    // In a small window it gives way to the pages' names.
+                    let tag = egui::RichText::from(text(Role::Code, tag).color(face.ink));
+                    let words = text(Role::Label, words).color(face.ink_2);
+                    let wide = |rich: &egui::RichText| {
+                        let extend = Some(egui::TextWrapMode::Extend);
+                        let rich = egui::WidgetText::from(rich.clone());
+                        rich.into_galley(ui, extend, f32::INFINITY, egui::TextStyle::Body)
+                            .size()
+                            .x
+                    };
+                    if wide(&tag) + wide(&words) + space::M < ui.available_width() {
+                        ui.label(tag);
+                        ui.label(words).on_hover_text(self.config.repo.to_string());
+                    }
                 }
             });
         });
