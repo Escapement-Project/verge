@@ -253,6 +253,9 @@ struct Whole {
     /// Looked for once the recording has ended. The inner one is empty for a board that never
     /// slept, or never woke.
     wake_ups: Option<Option<Arc<WakeUps>>>,
+    /// What they are like over the whole recording. Kept, as a long one has too many to go through
+    /// in each frame.
+    cycle: Option<Cycle>,
 }
 impl Whole {
     /// Adds what `r` holds past these figures, at most `most` ticks of it. What an interval's
@@ -1091,6 +1094,10 @@ impl Bench {
                         let part = viewer.recording(|r| r.statistics(periods, &stop).ok())?;
                         part.channels.get(traces.i)?.as_ref()?.mean()
                     });
+                    let timebase = viewer.recording(Recording::timebase);
+                    whole.cycle = found
+                        .as_ref()
+                        .and_then(|found| Cycle::over(found, &whole.ticks, timebase));
                     whole.wake_ups = Some(found.map(Arc::new));
                     let _ = send.send(whole);
                     ctx.request_repaint();
@@ -1108,13 +1115,10 @@ impl Bench {
 
     /// The recording's own rhythm.
     fn rhythm(&self) -> Option<Rhythm> {
-        let (whole, channels) = (self.whole.as_ref()?, self.channels.as_ref()?);
+        let whole = self.whole.as_ref()?;
         Some(Rhythm {
             mean: whole.mean(),
-            cycle: whole
-                .wake_ups
-                .as_ref()
-                .map(|found| Cycle::over(found.as_ref()?, &whole.ticks, channels.timebase)),
+            cycle: whole.wake_ups.as_ref().map(|_| whole.cycle),
         })
     }
 

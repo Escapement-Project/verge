@@ -289,7 +289,7 @@ impl Bench {
             of,
             about: [format!("{from} to {to}"), how].join("\n"),
             mean: current.and_then(ChannelStatistics::mean),
-            rhythm: self.rhythm_of(part).filter(|_| of == Of::AToB),
+            rhythm: (of == Of::AToB).then(|| self.rhythm_of(part)).flatten(),
             figures,
             // Time outside the recording counts too: the duration is all of the part.
             unmeasured: current.map(|c| c.unmeasured(part, part).as_f64() / channels.rate),
