@@ -1894,6 +1894,38 @@ fn a_probe_that_comes_back_is_selected_again() {
     until(&mut h, "Install Verge v0.3.0");
 }
 
+/// A probe pulled out while it records: the recording so far stays on the page and on disk, the page
+/// says what happened until the next one starts, and the probe records again once it's back.
+#[test]
+fn a_probe_pulled_out_while_recording_leaves_its_recording() {
+    let dir = record_dir("pulled-out");
+    let bus = SimBus::scenario("ours-pro").unwrap().paced(1.0);
+    let mut h = harness(window_on(bus.clone(), dir.clone(), false));
+    open_bench(&mut h);
+    press(&mut h, "Target supply");
+    until_supply(&mut h, true);
+    press(&mut h, "Record");
+    until(&mut h, "Stop");
+    until(&mut h, "all of it");
+    bus.unplug(0);
+    const KEPT: &str = "The probe was unplugged, which ended the recording. What it sent until \
+                        then is kept.";
+    until(&mut h, KEPT);
+    until(&mut h, "Plug in a probe to record");
+    h.get_by_label("Duration");
+    let kept = std::fs::read_dir(dir.join("captures")).unwrap();
+    assert_eq!(kept.count(), 1);
+    bus.plug_back_later(Duration::ZERO, 0);
+    until(&mut h, "Record");
+    h.get_by_label("Duration");
+    h.get_by_label(KEPT);
+    press(&mut h, "Record");
+    until(&mut h, "Stop");
+    assert!(h.query_by_label(KEPT).is_none(), "it was of the last one");
+    drop(h);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// "Unplug the probe, take the jumper off and plug it back in" is done with once it was done. A
 /// failure stays, since a probe can also come back by itself.
 #[test]

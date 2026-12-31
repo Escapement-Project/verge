@@ -496,19 +496,32 @@ impl<L: escapement_verge_probe::verge_aux::AuxLink> Session<L> {
         Ok(changed)
     }
     pub fn fail(&mut self, error: anyhow::Error) {
+        use escapement_verge_probe::dap::LinkError;
+        let was_recording = self.recording();
+        let says = format!("{error:#}");
+        // The types between here and the link differ by what was asked, and hide it. Its words
+        // come through.
+        let gone = says.contains(&LinkError::Disconnected.to_string());
         // The probe first: a disk that failed may also be slow to let the writer finish.
-        let cleanup = self.reader.abandon();
+        let ended = self.reader.abandon();
         let written = self.close_file();
         self.status.connected = false;
-        self.status.error = Some(format!(
-            "{error:#}{}{}",
-            written
-                .err()
-                .map_or(String::new(), |e| format!("; file: {e:#}")),
-            cleanup
-                .err()
-                .map_or(String::new(), |e| format!("; cleanup: {e}"))
-        ));
+        if let Err(e) = &ended
+            && !gone
+        {
+            tracing::warn!("bench: {e}");
+        }
+        let mut says = match (gone, was_recording) {
+            (true, true) => "The probe was unplugged, which ended the recording. What it sent \
+                             until then is kept."
+                .to_owned(),
+            (true, false) => "The probe was unplugged.".to_owned(),
+            (false, _) => crate::app::sentence(&says),
+        };
+        if let Err(e) = written {
+            says += &format!(" Its file: {e:#}.");
+        }
+        self.status.error = Some(says);
     }
     pub fn close(&mut self) -> Result<()> {
         if self.recording() {
@@ -707,7 +720,7 @@ mod tests {
                 assert!(
                     s.status()
                         .error
-                        .is_some_and(|e| e.starts_with("the unit went away"))
+                        .is_some_and(|e| e.starts_with("The unit went away"))
                 );
             } else {
                 s.close().unwrap();

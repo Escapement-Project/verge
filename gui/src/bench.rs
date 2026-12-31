@@ -689,6 +689,7 @@ impl Bench {
             return;
         }
         self.close();
+        self.notice = None;
         self.path = Some(path.clone());
         self.to_open = Some(path);
     }
@@ -818,6 +819,7 @@ impl Bench {
             }
         }));
         self.asking = None;
+        self.notice = None;
     }
     pub fn tick(&mut self) {
         match self.io.take() {
@@ -886,7 +888,6 @@ impl Bench {
         match result {
             Ok(FileResult::Repaired(path)) => {
                 if self.path.as_ref() == Some(&path) {
-                    self.notice = None;
                     self.open(path);
                 }
             }
@@ -3011,7 +3012,14 @@ mod tests {
         });
         assert!(!path.exists());
         h.step();
-        h.get_by_label("Recording deleted.");
+        const GONE: &str = "Recording deleted.";
+        h.get_by_label(GONE);
+        // It is said until the next recording is on the page.
+        let other = path.with_file_name("other.tickwave");
+        write(&other, &messages(1000, 3_000, pulses, false, &[]));
+        h.state_mut().open(other);
+        settle(&mut h);
+        assert!(h.query_by_label(GONE).is_none());
     }
 
     /// A note that markers were lost sits above the marker that follows the loss.
