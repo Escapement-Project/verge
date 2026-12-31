@@ -14,7 +14,7 @@ use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{Pending, motion};
 use escapement_tickwave_egui::view::spans::ChannelPlace;
 use escapement_tickwave_egui::view::{
-    Answer, ChannelStatistics, MarkerCursor, Recording, Statistics,
+    Answer, Cache, ChannelStatistics, MarkerCursor, Recording, Statistics,
 };
 use escapement_tickwave_egui::{
     Cursors, Extras, Flag, Graph, Notes, Palette, Shown, Strip, ViewState, Viewer, Window, Y,
@@ -721,6 +721,18 @@ impl Bench {
         {
             // The compaction's own reopen tries again once its copy is in place.
             self.notice = Some(format!("Reading the finished recording: {error}"));
+        }
+        // The window that followed one shorter than itself would stay part empty. The view may
+        // still read the snapshot before the end, so the file says how long it is.
+        if viewer.is_some()
+            && let Window::Follow { span } = self.state.window
+            && let Some(extent) = extent_of(&path)
+            && extent.end - extent.start < span
+        {
+            if let Some(channels) = &self.channels {
+                self.span_seconds = channels.seconds(span);
+            }
+            self.state.window = Window::At(extent);
         }
         self.compact(path, viewer);
     }
@@ -2910,6 +2922,14 @@ fn following(span: i64) -> ViewState {
     state
 }
 
+/// Where the finished recording at `path` starts and ends.
+fn extent_of(path: &Path) -> Option<Range<i64>> {
+    let file = std::fs::File::open(path).ok()?;
+    Recording::open(Arc::new(file), Cache::new(1 << 20))
+        .ok()?
+        .extent()
+}
+
 /// The ticks a window spans.
 fn span(window: &Window) -> i64 {
     match window {
@@ -4821,6 +4841,36 @@ mod tests {
                 .0
                 .receive(recording_status(&instance, &path, None));
             settle(&mut h);
+        }
+    }
+
+    #[test]
+    fn a_recording_shorter_than_the_window_that_followed_it_is_shown_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("captures")).unwrap();
+        let (mut h, instance) = rig(Bench::new(dir.path()));
+        // The window follows 10 s, for the second recording as for the first.
+        let follows = Window::Follow { span: 10_000 };
+        for (count, ends) in [(3_000, Window::At(0..3_000)), (12_000, follows.clone())] {
+            let path = dir
+                .path()
+                .join("captures")
+                .join(format!("{count}.tickwave"));
+            let mut writer = FileWriter::create(&path, Context::default()).unwrap();
+            let status = recording_status(&instance, &path, Some(writer.snapshots()));
+            h.state_mut().0.receive(status);
+            for message in &messages(1000, count, pulses, false, &[]) {
+                writer.ingest(message).unwrap();
+            }
+            until(&mut h, "the recording's view", |b| b.viewer.is_some());
+            h.step();
+            assert_eq!(h.state().0.state.window, follows);
+            assert!(writer.close().unwrap());
+            h.state_mut()
+                .0
+                .receive(recording_status(&instance, &path, None));
+            settle(&mut h);
+            assert_eq!(h.state().0.state.window, ends, "after {count} samples");
         }
     }
 
