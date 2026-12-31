@@ -2341,23 +2341,17 @@ mod tests {
         }
     }
 
-    /// A window that runs past the recording's end counts the time past it as unmeasured, so the
-    /// duration and the unmeasured time cover the same interval.
+    /// A and B past the recording's end: the time past it counts as unmeasured, so the duration
+    /// and the unmeasured time cover the same interval.
     #[test]
     fn time_outside_the_recording_reads_as_unmeasured() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
         measured(&mut h);
         assert_eq!(cell(&h, "Recording", "Unmeasured"), None, "nothing to say");
-        let window = seconds(&h, 17.0)..seconds(&h, 27.0);
-        h.state_mut().state.window = Window::At(window.clone());
-        until(&mut h, "the window's answer", |b| {
-            b.answer_now()
-                .is_some_and(|a| a.statistics.first().is_some_and(|s| s.interval == window))
-        });
-        h.step();
-        assert_eq!(cell(&h, "In view", "Duration").unwrap(), "10.00 s");
-        assert_eq!(cell(&h, "In view", "Unmeasured").unwrap(), "7.000 s");
+        select(&mut h, 17.0, 27.0);
+        assert_eq!(cell(&h, "A to B", "Duration").unwrap(), "10.00 s");
+        assert_eq!(cell(&h, "A to B", "Unmeasured").unwrap(), "7.000 s");
         assert_eq!(cell(&h, "Recording", "Unmeasured").unwrap(), "none");
     }
 
@@ -2466,6 +2460,25 @@ mod tests {
         until(&mut h, "the longer selection's answer", |b| {
             b.selection_statistics().is_some()
         });
+    }
+
+    /// A window that goes past the recording, as one that follows it does at first, has only as
+    /// much of it in view as there is.
+    #[test]
+    fn what_is_in_view_ends_with_the_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
+        for (from, to, seen) in [
+            (-5.0, 5.0, "5.000 s"),
+            (15.0, 25.0, "5.000 s"),
+            (-5.0, 25.0, "all of it"),
+        ] {
+            h.state_mut().state.window = Window::At(seconds(&h, from)..seconds(&h, to));
+            settle(&mut h);
+            let said = cell(&h, "In view", "Duration").unwrap();
+            assert_eq!(said, seen, "{from} to {to} s");
+            assert!(h.query_by_label("Unmeasured").is_none(), "{from} to {to} s");
+        }
     }
 
     /// What the shelf says of the part changes with it, and never how tall the shelf is: the rows

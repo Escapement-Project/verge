@@ -88,13 +88,11 @@ impl Row {
 const A_TO_B: &str = "A to B";
 
 /// A recording of pins' figures: how `long` it is, and how often each pin changed.
-fn pin_line(long: String, changes: Option<Vec<u64>>, channels: &Channels) -> Vec<String> {
-    let count = |k: usize| {
-        let count = changes.as_ref().and_then(|counts| counts.get(k));
-        count.map_or_else(|| "…".to_owned(), ToString::to_string)
-    };
-    let counts = (0..channels.pins.len()).map(count);
-    std::iter::once(long).chain(counts).collect()
+fn pin_line(long: String, changes: Option<Vec<u64>>) -> Vec<String> {
+    let changes = changes.unwrap_or_default();
+    std::iter::once(long)
+        .chain(changes.iter().map(ToString::to_string))
+        .collect()
 }
 
 /// Why this probe records no current.
@@ -942,22 +940,25 @@ impl Bench {
         if said.is_empty() && reconnect.is_none() {
             return;
         }
-        Frame::new()
-            .inner_margin(Margin::symmetric(20, 10))
-            .show(ui, |ui| {
-                for (why, update) in said {
-                    edged(ui, style::Status::Attention, &why);
-                    if update {
-                        self.update_offer(ui);
-                    }
+        // As wide as the names and the graph are.
+        let margin = Margin {
+            left: 10,
+            ..Margin::symmetric(0, 10)
+        };
+        Frame::new().inner_margin(margin).show(ui, |ui| {
+            for (why, update) in said {
+                edged(ui, style::Status::Attention, &why);
+                if update {
+                    self.update_offer(ui);
                 }
-                if let Some(unit) = reconnect
-                    && outline(ui, "Reconnect", true).clicked()
-                {
-                    self.connection = None;
-                    self.connect(unit, backend);
-                }
-            });
+            }
+            if let Some(unit) = reconnect
+                && outline(ui, "Reconnect", true).clicked()
+            {
+                self.connection = None;
+                self.connect(unit, backend);
+            }
+        });
     }
 
     fn recording_rows(&mut self, ui: &mut Ui) {
@@ -1355,7 +1356,9 @@ impl Bench {
         let names: Vec<String> = if channels.i.is_some() {
             FIGURES.map(sentence_case).to_vec()
         } else {
-            let changes = channels.pins.iter().map(|pin| format!("{pin} changes"));
+            // Counted once the recording is finished.
+            let pins = channels.pins.iter().filter(|_| self.live.is_none());
+            let changes = pins.map(|pin| format!("{pin} changes"));
             std::iter::once("Duration".to_owned())
                 .chain(changes)
                 .collect()
@@ -1482,9 +1485,13 @@ impl Bench {
             let read = answer.statistics.get(1).filter(|s| s.interval == part);
             rows.extend(self.part(A_TO_B, &part, read));
         } else if let Some(window) = answer.statistics.first() {
-            let mut part = self.part("In view", &window.interval, Some(window));
+            // What the window shows beside the recording is no part of it.
+            let all = answer.extent.clone().unwrap_or(window.interval.clone());
+            let from = window.interval.start.max(all.start);
+            let seen = from..window.interval.end.min(all.end).max(from);
+            let mut part = self.part("In view", &seen, Some(window));
             if let Some(part) = &mut part
-                && answer.extent.as_ref() == Some(&window.interval)
+                && seen == all
             {
                 part.figures.fill(String::new());
                 part.figures[0] = "all of it".to_owned();
@@ -1509,11 +1516,14 @@ impl Bench {
         let reading = read.map(|s| Reading::new(s, channels));
         let current = reading.as_ref().and_then(|r| r.current);
         let figures = if channels.i.is_none() {
-            pin_line(long, changes, channels)
+            pin_line(long, changes)
         } else if part.is_empty() {
             vec!["–".to_owned(); FIGURES.len()]
         } else {
             let value = |name| {
+                if name == "duration" {
+                    return long.clone();
+                }
                 let value = READINGS.iter().find(|(n, _)| *n == name);
                 let value = value.expect("a reading's name").1;
                 reading.as_ref().map_or_else(|| "…".to_owned(), value)
@@ -1546,7 +1556,7 @@ impl Bench {
                 about,
                 mean: None,
                 rhythm: None,
-                figures: pin_line(long, changes, channels),
+                figures: pin_line(long, changes),
                 unmeasured: None,
             });
         }
@@ -1644,8 +1654,13 @@ impl Bench {
             } else {
                 ""
             };
+            let them = match change.mask.count_ones() {
+                1 => "it",
+                _ => "them",
+            };
             let words = format!(
-                "Check that your target isn't driving it too. The probe can't detect that.{lower}"
+                "Check that your target isn't driving {them} too. The probe can't detect \
+                 that.{lower}"
             );
             let answer = ask(
                 ui,

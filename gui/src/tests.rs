@@ -633,23 +633,197 @@ fn a_probe_shows_its_serial_ports() {
     assert!(h.query_by_label_contains("Serial port").is_none());
 }
 
+/// Saves `h` by night and by day, night first, as the harness starts.
+fn shoot(h: &mut Harness<'_, VergeApp>, dir: &std::path::Path, name: &str) {
+    for (theme, face) in [(egui::Theme::Dark, "night"), (egui::Theme::Light, "day")] {
+        h.ctx.set_theme(theme);
+        h.step();
+        let image = h.render().expect("wgpu renders the window");
+        image.save(dir.join(format!("{name}-{face}.png"))).unwrap();
+    }
+    h.ctx.set_theme(egui::Theme::Dark);
+    h.step();
+}
+
+/// Bench, in the states it has.
+#[test]
+#[ignore = "renders with wgpu into $VERGE_GUI_SHOTS"]
+fn pictures_of_bench() {
+    let dir = PathBuf::from(std::env::var("VERGE_GUI_SHOTS").expect("VERGE_GUI_SHOTS"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let shoot = |h: &mut Harness<'_, VergeApp>, name: &str| shoot(h, &dir, name);
+    let steps = |h: &mut Harness<'_, VergeApp>, n: usize| {
+        for _ in 0..n {
+            h.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let work = |name: &str| {
+        let at = dir.join("work").join(name);
+        let _ = std::fs::remove_dir_all(&at);
+        std::fs::create_dir_all(&at).unwrap();
+        at
+    };
+    let size = vec2(1080.0, 700.0);
+    let bench_at = |scenario: &str, name: &str, wait: &str, size| {
+        // Paced, so the stream arrives at its rate rather than as fast as the worker reads it.
+        let bus = SimBus::scenario(scenario).unwrap().paced(1.0);
+        let mut h = rendered_at(window_on(bus, work(name), false), size);
+        steps(&mut h, 40);
+        press(&mut h, "Bench");
+        until_contains(&mut h, wait);
+        steps(&mut h, 20);
+        h
+    };
+    let bench = |scenario: &str, wait: &str| bench_at(scenario, scenario, wait, size);
+
+    let mut h = bench("ours-pro-energy", "Started elsewhere");
+    shoot(&mut h, "60a-connected");
+    press(&mut h, "Pins");
+    press(&mut h, "DIO0–2 output");
+    until(&mut h, "Drive DIO0–2");
+    shoot(&mut h, "60b-drive-question");
+    press(&mut h, "Drive DIO0–2");
+    until_driving(&mut h, 3);
+    shoot(&mut h, "60c-pins-driven");
+    h.key_press(egui::Key::Escape);
+    press(&mut h, "Target supply");
+    until_contains(&mut h, "Turn off the target's supply?");
+    shoot(&mut h, "60d-supply-question");
+    press(&mut h, "Back");
+    press(&mut h, "Probe");
+    shoot(&mut h, "60e-probe");
+    press(&mut h, "Calibration");
+    shoot(&mut h, "60f-calibration");
+    h.key_press(egui::Key::Escape);
+    press(&mut h, "Record what is running");
+    until(&mut h, "Stop");
+    steps(&mut h, 400);
+    shoot(&mut h, "60g-recording");
+
+    let mut h = bench("ours-pro", "Record");
+    press(&mut h, "How to record");
+    shoot(&mut h, "61a-how-to-record");
+    h.key_press(egui::Key::Escape);
+    press(&mut h, "Record");
+    until_contains(&mut h, "It reads 0 V");
+    steps(&mut h, 60);
+    shoot(&mut h, "61b-no-voltage");
+
+    let mut h = bench("ours-plain", "Pins");
+    press(&mut h, "Pins");
+    shoot(&mut h, "62a-standalone-pins");
+    press(&mut h, "DIO1 output");
+    until(&mut h, "Drive DIO1");
+    shoot(&mut h, "62b-standalone-drive-question");
+    press(&mut h, "Back");
+    press(&mut h, "Probe");
+    press(&mut h, "Restart the probe…");
+    steps(&mut h, 5);
+    shoot(&mut h, "62c-restart-question");
+
+    // A Pro without its energy circuit records its pins alone.
+    let mut h = bench("ours-pro-unfitted", "Pins");
+    press(&mut h, "Record");
+    until(&mut h, "Stop");
+    steps(&mut h, 120);
+    shoot(&mut h, "63a-pins-recording");
+    press(&mut h, "Stop");
+    until(&mut h, "DIO3 changes");
+    steps(&mut h, 40);
+    shoot(&mut h, "63b-pins-recorded");
+
+    for (scenario, wait, name) in [
+        ("stock", "not Verge", "64a-not-running-verge"),
+        ("isp", "ISP mode", "64b-isp-mode"),
+        ("ours", "Verge Aux", "64c-build-without-aux"),
+        ("ours-pro-aux-taken", "in use by", "64d-held-by-a-program"),
+        ("ours-pro-energy-failed", "broke off", "64e-broke-off"),
+    ] {
+        let mut h = bench(scenario, wait);
+        shoot(&mut h, name);
+    }
+    let mut h = bench("ours-pro-j15", "Pins");
+    press(&mut h, "Pins");
+    shoot(&mut h, "64f-no-pins");
+    let mut h = bench("ours-pro-and-plain", "Pins");
+    press(&mut h, "Probe");
+    shoot(&mut h, "64g-two-probes");
+    let mut h = rendered_at(window_on(SimBus::default(), work("nothing"), false), size);
+    steps(&mut h, 20);
+    press(&mut h, "Bench");
+    steps(&mut h, 20);
+    shoot(&mut h, "64h-nothing-attached");
+
+    // At the smallest size, then closing while the recording is saved.
+    let small = vec2(860.0, 640.0);
+    let mut h = bench_at("ours-pro-energy", "small", "Started elsewhere", small);
+    press(&mut h, "Record what is running");
+    until(&mut h, "Stop");
+    steps(&mut h, 300);
+    shoot(&mut h, "65a-recording-860x640");
+    request_close(&mut h);
+    steps(&mut h, 6);
+    shoot(&mut h, "65b-closing");
+
+    // Recordings opened from the list: one with markers, and one of pins alone.
+    let files = work("files");
+    let captures = files.join("captures");
+    std::fs::create_dir_all(&captures).unwrap();
+    let markers: Vec<escapement_verge_probe::stream::Marker> = (0..14)
+        .map(|n| escapement_verge_probe::stream::Marker {
+            time_ns: 1_000_000_000 * (u64::from(n) + 1) + 400_000_000,
+            number: 40 + n,
+            label: format!("step {n}").into_bytes(),
+        })
+        .collect();
+    crate::bench::write_for_pictures(
+        &captures.join("sensor node.tickwave"),
+        &captures.join("pins only.tickwave"),
+        &markers,
+    );
+    let mut h = rendered_at(window_on(SimBus::default(), files, false), size);
+    steps(&mut h, 20);
+    press(&mut h, "Bench");
+    steps(&mut h, 40);
+    shoot(&mut h, "66a-kept");
+    press(&mut h, "pins only");
+    until(&mut h, "DIO3 changes");
+    steps(&mut h, 80);
+    shoot(&mut h, "66b-pins-only");
+    press(&mut h, "pins only");
+    press(&mut h, "sensor node");
+    h.key_press(egui::Key::Escape);
+    until(&mut h, "14 markers");
+    steps(&mut h, 80);
+    shoot(&mut h, "66c-opened");
+    press(&mut h, "14 markers");
+    h.get_by_label_contains("step 3").click();
+    steps(&mut h, 40);
+    shoot(&mut h, "66d-markers");
+    press(&mut h, "Measure from it to the next one");
+    h.key_press(egui::Key::Escape);
+    steps(&mut h, 60);
+    shoot(&mut h, "66e-measured");
+    // The pointer's reading on the trace.
+    h.hover_at(egui::pos2(640.0, 180.0));
+    steps(&mut h, 10);
+    shoot(&mut h, "66f-reading");
+    h.hover_at(egui::pos2(5.0, 5.0));
+    press(&mut h, "sensor node");
+    shoot(&mut h, "66g-recording-sheet");
+    press(&mut h, "Delete it…");
+    steps(&mut h, 5);
+    shoot(&mut h, "66h-delete-question");
+}
+
 /// `VERGE_GUI_SHOTS=<dir> cargo test -p escapement-verge-gui pictures -- --ignored`
 #[test]
 #[ignore = "renders with wgpu into $VERGE_GUI_SHOTS"]
 fn pictures() {
     let dir = PathBuf::from(std::env::var("VERGE_GUI_SHOTS").expect("VERGE_GUI_SHOTS"));
     std::fs::create_dir_all(&dir).unwrap();
-    // Each state in both faces, night first, as the harness starts.
-    let shoot = |h: &mut Harness<'_, VergeApp>, name: &str| {
-        for (theme, face) in [(egui::Theme::Dark, "night"), (egui::Theme::Light, "day")] {
-            h.ctx.set_theme(theme);
-            h.step();
-            let image = h.render().expect("wgpu renders the window");
-            image.save(dir.join(format!("{name}-{face}.png"))).unwrap();
-        }
-        h.ctx.set_theme(egui::Theme::Dark);
-        h.step();
-    };
+    let shoot = |h: &mut Harness<'_, VergeApp>, name: &str| shoot(h, &dir, name);
     let rendered = |app: VergeApp| {
         Harness::builder()
             .with_size(vec2(1080.0, 700.0))
@@ -956,167 +1130,6 @@ fn pictures() {
         shoot(&mut h, name);
     }
 
-    // The Bench view on a simulated Pro whose capture runs, recording into the pictures' directory.
-    let http = SimHttp::new(repo());
-    http.publish_ours("v0.3.0");
-    let key = http.public_key();
-    // Paced, so the stream arrives at its rate rather than as fast as the worker reads it.
-    let worker = Worker::spawn(
-        SimBus::scenario("ours-pro-energy").unwrap().paced(1.0),
-        GitHub::new(http, repo(), None).with_key(Some(key)),
-        || {},
-    );
-    let app = VergeApp::new(
-        Box::new(worker),
-        Log::default(),
-        Config {
-            repo: repo(),
-            simulated: Some("test".into()),
-            stock_dirs: vec![],
-            record_dir: dir.clone(),
-            cache: None,
-            settings: None,
-        },
-    );
-    let mut h = rendered(app);
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "Record running capture");
-    shoot(&mut h, "16-bench-connected");
-    press(&mut h, "DIO0–2 output");
-    until(&mut h, "Drive DIO0–2");
-    shoot(&mut h, "18-bench-drive-confirmation");
-    press(&mut h, "Drive DIO0–2");
-    for _ in 0..40 {
-        h.step();
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    shoot(&mut h, "19-bench-outputs");
-    press(&mut h, "DIO0–2 input");
-    press(&mut h, "Record running capture");
-    until(&mut h, "Stop recording");
-    for _ in 0..200 {
-        h.step();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    shoot(&mut h, "17-bench-recording");
-    press(&mut h, "Stop recording");
-    until(&mut h, "Record running capture");
-
-    // A Pro with no capture running offers the current ranges for the one it would start.
-    let http = SimHttp::new(repo());
-    let worker = Worker::spawn(
-        SimBus::scenario("ours-pro").unwrap().paced(1.0),
-        GitHub::new(http, repo(), None),
-        || {},
-    );
-    let app = VergeApp::new(
-        Box::new(worker),
-        Log::default(),
-        Config {
-            repo: repo(),
-            simulated: Some("test".into()),
-            stock_dirs: vec![],
-            record_dir: dir.clone(),
-            cache: None,
-            settings: None,
-        },
-    );
-    let mut h = rendered(app);
-    until(&mut h, "Bench");
-    press(&mut h, "Bench");
-    until(&mut h, "Start recording");
-    press(&mut h, "High range");
-    for _ in 0..5 {
-        h.step();
-    }
-    shoot(&mut h, "20-bench-high-range");
-    press(&mut h, "Start recording");
-    until_contains(&mut h, "It reads 0 V");
-    h.run_steps(30);
-    shoot(&mut h, "20b-bench-no-voltage");
-    press(&mut h, "Stop recording");
-    until(&mut h, "Start recording");
-    press(&mut h, "Turn on");
-    until(&mut h, "Turn off");
-    press(&mut h, "Start recording");
-    until(&mut h, "Stop recording");
-    for _ in 0..200 {
-        h.step();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    shoot(&mut h, "21-bench-high-range-held");
-    until_contains(&mut h, "This capture held the high range");
-    press(&mut h, "Stop recording");
-    until(&mut h, "Start recording");
-
-    // A standalone MCU-Link gives the bench its DIO pins alone.
-    let worker = Worker::spawn(
-        SimBus::scenario("ours-plain").unwrap(),
-        GitHub::new(SimHttp::new(repo()), repo(), None),
-        || {},
-    );
-    let app = VergeApp::new(
-        Box::new(worker),
-        Log::default(),
-        Config {
-            repo: repo(),
-            simulated: Some("test".into()),
-            stock_dirs: vec![],
-            record_dir: dir.clone(),
-            cache: None,
-            settings: None,
-        },
-    );
-    let mut h = rendered(app);
-    until(&mut h, "Bench");
-    press(&mut h, "Bench");
-    until(&mut h, "DIO3 output");
-    shoot(&mut h, "24-bench-standalone");
-    press(&mut h, "DIO1 output");
-    until(&mut h, "Drive DIO1");
-    shoot(&mut h, "25-bench-standalone-drive-confirmation");
-    press(&mut h, "Drive DIO1");
-    until(&mut h, "Set high");
-    shoot(&mut h, "26-bench-standalone-output");
-
-    // A Pro without its energy circuit gives the bench its target supply and DIO pins.
-    let worker = Worker::spawn(
-        SimBus::scenario("ours-pro-unfitted").unwrap(),
-        GitHub::new(SimHttp::new(repo()), repo(), None),
-        || {},
-    );
-    let app = VergeApp::new(
-        Box::new(worker),
-        Log::default(),
-        Config {
-            repo: repo(),
-            simulated: Some("test".into()),
-            stock_dirs: vec![],
-            record_dir: dir.clone(),
-            cache: None,
-            settings: None,
-        },
-    );
-    let mut h = rendered(app);
-    until(&mut h, "Bench");
-    press(&mut h, "Bench");
-    until(&mut h, "DIO0–2 output");
-    until(&mut h, "Turn on");
-    shoot(&mut h, "27-bench-pro-without-energy");
-    // Its pins recorded alone, as `verge dio record` does.
-    press(&mut h, "Start recording");
-    until(&mut h, "Stop recording");
-    for _ in 0..60 {
-        h.step();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    shoot(&mut h, "27b-bench-pro-without-energy-recording");
-    press(&mut h, "Stop recording");
-    until_contains(&mut h, "DIO3 edges");
-    h.run_steps(20);
-    shoot(&mut h, "27c-bench-dio-recording-opened");
-
     pictures_of_the_fix_round(&dir, &shoot);
 }
 
@@ -1230,7 +1243,7 @@ fn pictures_of_the_fix_round(
         .unwrap()
         .save(dir.join("40d-unit-row-hover-night.png"))
         .unwrap();
-    press(&mut h, "Show");
+    press(&mut h, "Log, 1 warning, 1 error");
     shoot(&mut h, "40e-log-open");
 
     // A unit the system will not let the user open.
@@ -1425,133 +1438,6 @@ fn pictures_of_the_fix_round(
     steps(&mut h, 3);
     shoot(&mut h, "46d-flashed-jumper-still-fitted");
 
-    // Bench: refusals, the old build, the worker's questions inline, the restart, marked pins.
-    let bench = |scenario: &str, wait: &str| {
-        let bus = SimBus::scenario(scenario).unwrap().paced(1.0);
-        let mut h = rendered_at(window_on(bus, work(scenario), false), size);
-        steps(&mut h, 40);
-        press(&mut h, "Bench");
-        until_contains(&mut h, wait);
-        steps(&mut h, 20);
-        h
-    };
-    let mut h = bench("stock", "not Verge");
-    shoot(&mut h, "47a-bench-not-running-verge");
-    let mut h = bench("isp", "ISP mode");
-    shoot(&mut h, "47b-bench-isp-mode");
-    let mut h = bench("ours", "Verge Aux");
-    shoot(&mut h, "47c-bench-build-without-aux");
-    let mut h = bench("ours-pro-j15", "J15");
-    shoot(&mut h, "47d-bench-dio-unavailable");
-    let mut h = bench("ours-pro-energy-failed", "The last capture failed");
-    shoot(&mut h, "47e-bench-capture-failed");
-    let mut h = bench("ours-pro-energy", "Started elsewhere");
-    if h.query_by_label("Turn on").is_some() {
-        press(&mut h, "Turn on");
-        until(&mut h, "Turn off");
-    }
-    press(&mut h, "Turn off");
-    until_contains(&mut h, "Turn off the target supply?");
-    shoot(&mut h, "47f-bench-supply-off-question");
-    let mut h = bench("ours-plain", "DIO3 output");
-    press(&mut h, "Restart");
-    shoot(&mut h, "47g-bench-restart-question");
-    let mut h = bench("ours-pro-and-plain", "Turn");
-    h.get_by_role(Role::ComboBox).click();
-    steps(&mut h, 5);
-    h.render()
-        .unwrap()
-        .save(dir.join("47i-bench-unit-list-open-night.png"))
-        .unwrap();
-    let mut h = rendered_at(window_on(SimBus::default(), work("nothing"), false), size);
-    steps(&mut h, 20);
-    press(&mut h, "Bench");
-    steps(&mut h, 20);
-    shoot(&mut h, "47j-bench-nothing-attached");
-
-    // Bench recording at the smallest size, then closing while it is saved.
-    let bus = SimBus::scenario("ours-pro-energy").unwrap().paced(1.0);
-    let mut h = rendered_at(window_on(bus, work("small"), false), small);
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "Record running capture");
-    press(&mut h, "Record running capture");
-    until(&mut h, "Stop recording");
-    for _ in 0..150 {
-        h.step();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    shoot(&mut h, "48a-bench-recording-860x640");
-    request_close(&mut h);
-    for k in 0..40 {
-        h.step();
-        std::thread::sleep(Duration::from_millis(10));
-        if k == 5 {
-            h.render()
-                .unwrap()
-                .save(dir.join("48b-bench-closing-night.png"))
-                .unwrap();
-        }
-    }
-
-    // Recordings opened from Kept on disk: one with markers and a window past its end, one of DIO
-    // edges alone; and the inline Discard.
-    let files = work("files");
-    let captures = files.join("captures");
-    std::fs::create_dir_all(&captures).unwrap();
-    let markers: Vec<escapement_verge_probe::stream::Marker> = (0..14)
-        .map(|n| escapement_verge_probe::stream::Marker {
-            time_ns: 1_000_000_000 * (u64::from(n) + 1) + 400_000_000,
-            number: 40 + n,
-            label: format!("step {n}").into_bytes(),
-        })
-        .collect();
-    crate::bench::write_for_pictures(
-        &captures.join("capture-2026-11-18T09-00-00.000Z.tickwave"),
-        &captures.join("dio-only.tickwave"),
-        &markers,
-    );
-    let mut h = rendered_at(window_on(SimBus::default(), files, false), size);
-    steps(&mut h, 20);
-    press(&mut h, "Bench");
-    steps(&mut h, 20);
-    open_kept(&mut h, "dio-only.tickwave");
-    steps(&mut h, 80);
-    shoot(&mut h, "49d-bench-dio-only-file");
-    open_kept(&mut h, "capture-2026-11-18T09-00-00.000Z.tickwave");
-    until(&mut h, "Measurements");
-    steps(&mut h, 60);
-    shoot(&mut h, "49a-bench-file-opened");
-    // The pointer's reading: on the trace, then resting on DIO3 until its pulse is measured.
-    h.hover_at(egui::pos2(540.0, 250.0));
-    steps(&mut h, 10);
-    shoot(&mut h, "49e-bench-file-reading-trace");
-    h.hover_at(egui::pos2(700.0, 432.0));
-    steps(&mut h, 60);
-    shoot(&mut h, "49f-bench-file-reading-dio");
-    h.hover_at(egui::pos2(5.0, 5.0));
-    steps(&mut h, 5);
-    // A row's own request scrolls the list, not the panel the list is in.
-    h.get_by_label("Select to next marker").scroll_to_me();
-    steps(&mut h, 20);
-    h.get_by_label_contains("step 3").scroll_to_me();
-    steps(&mut h, 20);
-    h.get_by_label_contains("step 3").click();
-    steps(&mut h, 30);
-    press(&mut h, "Select to next marker");
-    steps(&mut h, 60);
-    h.get_by_label("Battery life").scroll_to_me();
-    steps(&mut h, 20);
-    shoot(&mut h, "49b-bench-file-measurements");
-    // The selection's figures kept, over the whole window's.
-    press(&mut h, "Compare");
-    press(&mut h, "Clear");
-    steps(&mut h, 60);
-    shoot(&mut h, "49g-bench-compare");
-    press(&mut h, "Discard…");
-    steps(&mut h, 3);
-    shoot(&mut h, "49c-bench-discard-question");
-
     // Entering ISP mode: the question, the unit waiting there, and a Pro that may not enter it
     // with a release chosen.
     let mut h = rendered_at(
@@ -1581,31 +1467,10 @@ fn pictures_of_the_fix_round(
         .unwrap()
         .save(dir.join("50c-enter-isp-refused-pro-night.png"))
         .unwrap();
-
-    // The Pro's calibration points.
-    let bus = SimBus::scenario("ours-pro-energy").unwrap().paced(1.0);
-    let mut h = rendered_at(window_on(bus, work("calibration"), false), size);
-    until(&mut h, "Update to v0.3.0");
-    press(&mut h, "Bench");
-    until(&mut h, "Calibration");
-    press(&mut h, "Calibration");
-    h.get_by_label("High range").scroll_to_me();
-    steps(&mut h, 5);
-    shoot(&mut h, "51-bench-calibration");
 }
 
 /// The label of the button that resets a unit out of ISP mode.
 const RESET_LABEL: &str = "Reset out of ISP mode";
-
-/// Opens `name` from the Kept on disk list.
-fn open_kept(h: &mut Harness<'_, VergeApp>, name: &str) {
-    until_contains(h, "Kept on disk");
-    h.get_by_role_and_label(Role::ComboBox, "Kept on disk")
-        .click();
-    h.run_steps(5);
-    h.get_by_label(name).click();
-    h.run_steps(5);
-}
 
 /// A directory of its own for a test's batch record.
 fn record_dir(name: &str) -> PathBuf {
@@ -3184,6 +3049,7 @@ fn bench_drives_a_standalone_units_dio_pins() {
     }
     press(&mut h, "DIO1 output");
     until(&mut h, "Drive DIO1?");
+    h.get_by_label_contains("your target isn't driving it too");
     h.get_by_label_contains("J8 drives 3.3 V");
     press(&mut h, "Drive DIO1");
     until_driving(&mut h, 1);
@@ -3272,7 +3138,7 @@ fn bench_dio_asks_before_driving_and_keeps_inputs_on_cancel() {
     h.get_by_label("high");
     press(&mut h, "DIO0–2 output");
     until(&mut h, ASKS);
-    h.get_by_label_contains("your target isn't driving it too");
+    h.get_by_label_contains("your target isn't driving them too");
     assert!(h.query_all_by_label_contains("J8").next().is_none());
     assert!(!bus.log().iter().any(|s| s.contains("AUX 8e0707")));
     press(&mut h, "Back");
@@ -4546,6 +4412,7 @@ fn bench_records_a_standalone_units_dio_pins() {
         h.step();
         std::thread::sleep(Duration::from_millis(10));
     }
+    assert!(h.query_by_label("DIO3 changes").is_none(), "not counted");
     press(&mut h, "Stop");
     until(&mut h, "Record");
     until(&mut h, "DIO3 changes");
