@@ -90,35 +90,17 @@ pub enum Refusal {
     Board,
 }
 
-#[derive(Clone, Debug)]
-pub enum DioUnavailable {
-    Feature(String),
-    Aux,
-    Disconnected,
-}
-impl std::fmt::Display for DioUnavailable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Feature(reason) => f.write_str(&crate::app::sentence(reason)),
-            Self::Aux => {
-                f.write_str("Verge Aux is unavailable. Close the program holding it and reconnect.")
-            }
-            Self::Disconnected => f.write_str("Reconnect to use DIO."),
-        }
+/// Why a connection failed, and what to do where reconnecting alone won't help.
+pub fn unopened(error: &anyhow::Error) -> String {
+    let mut says = crate::app::sentence(&format!("{error:#}"));
+    if let Some(pro::ProError::Open {
+        source: escapement_verge_probe::bus::BusError::Busy { .. },
+        ..
+    }) = error.downcast_ref()
+    {
+        says += " Close that program, then reconnect.";
     }
-}
-impl DioUnavailable {
-    pub fn connection(error: &anyhow::Error) -> Self {
-        match error.downcast_ref::<pro::ProError>() {
-            Some(pro::ProError::Open {
-                interface: "Verge Aux",
-                source: escapement_verge_probe::bus::BusError::Busy { .. },
-                ..
-            }) => Self::Aux,
-            Some(error) => Self::Feature(error.to_string()),
-            None => Self::Disconnected,
-        }
-    }
+    says
 }
 
 #[derive(Clone, Debug, Default)]
@@ -144,7 +126,8 @@ pub struct Status {
     pub confirm_off: bool,
     pub error: Option<String>,
     pub dio: Option<DioState>,
-    pub dio_reason: Option<DioUnavailable>,
+    /// Why a probe with the pins has none to use.
+    pub dio_reason: Option<String>,
     pub confirm_dio: Option<DioChange>,
     pub edge_losses: u64,
     /// Marker-loss reports in the recording under way.
@@ -222,7 +205,7 @@ impl<L: escapement_verge_probe::verge_aux::AuxLink> Session<L> {
             session.status.dio_reason =
                 pro::check_offered(name, &mut session.reader.control(), pro::Feature::Dio)
                     .err()
-                    .map(|e| DioUnavailable::Feature(e.to_string()));
+                    .map(|e| crate::app::sentence(&e.to_string()));
         }
         session.poll()?;
         Ok(session)

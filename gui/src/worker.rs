@@ -808,11 +808,8 @@ fn serve<B: Bus + Sync, H: Http + Clone + Send + 'static>(
                             }
                             Err(error) => forward.send(Event::Bench(Status {
                                 instance: unit.device.instance.clone(),
-                                dio_reason: Some(crate::bench_worker::DioUnavailable::connection(
-                                    &error,
-                                )),
                                 refused: crate::bench_worker::refused(&error),
-                                error: Some(format!("{error:#}")),
+                                error: Some(crate::bench_worker::unopened(&error)),
                                 ..Status::default()
                             })),
                         }
