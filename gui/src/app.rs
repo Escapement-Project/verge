@@ -2185,7 +2185,7 @@ impl VergeApp {
         }
         let face = style::face(ui.ctx());
         let width = (ui.available_width() / rail.len() as f32).min(112.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             for step in rail {
                 let seconds = finished.iter().find(|(s, _)| s == step).map(|(_, t)| *t);

@@ -277,6 +277,8 @@ fn an_update_is_confirmed_runs_and_reports_the_unit_back() {
     assert!(h.state().busy());
     until(&mut h, "Done");
     h.get_by_label_contains("runs Verge, build v0.3.0");
+    let [first, last] = ["Download", "Return"].map(|step| h.get_by_label(step).rect().top());
+    assert_eq!(first, last, "the steps stand in one line");
     assert!(!h.state().busy());
     press(&mut h, "Back");
     // The rescan after the update finds the unit by its port and selects it again.
