@@ -73,6 +73,8 @@ compatibility.
 - Files saved or exported from verge-gui always have their ending. On Linux a recording saved
   without one couldn't be opened again. The dialogs suggest a name, with the times of A and B in it.
 - Exporting over a file you chose to replace works. It said the file existed.
+- If you unplug a probe while verge-gui records, it says so, and that the recording so far is kept. It
+  showed a message about the bus.
 - `verge energy record` fails if the voltage was 0 V from start to end, and says so if the Pro's
   supply is off. It used to report 0 J and succeed. `watch` says it on the screen, and verge-gui
   over the graph.
