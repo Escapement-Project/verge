@@ -905,7 +905,7 @@ impl Bench {
                 if self.path.as_ref() == Some(&path) {
                     self.close();
                 }
-                self.notice = Some("Recording discarded.".into());
+                self.notice = Some("Recording deleted.".into());
             }
             Err(error) => self.file_failed(error),
         }
@@ -1915,19 +1915,6 @@ mod tests {
         }
         h.output().shapes.iter().find_map(|c| find(&c.shape, words))
     }
-    /// Turns the wheel up over `at`, and lets the graph take it.
-    fn wheel(h: &mut Harness<'_, Bench>, at: egui::Pos2) {
-        h.event(egui::Event::PointerMoved(at));
-        h.step();
-        h.event(egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: vec2(0.0, 60.0),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Wheel,
-            modifiers: egui::Modifiers::NONE,
-        });
-        h.run_steps(30);
-    }
     /// Three markers, at 2, 4 and 6 s.
     fn three_markers() -> Vec<Marker> {
         (0..3)
@@ -1948,18 +1935,14 @@ mod tests {
         let i = h.state().channels.as_ref().unwrap().i.unwrap();
         let window = answer.statistics[0].channels[i].as_ref().unwrap();
         assert_eq!(window.samples, 20_000);
-        h.step();
-        assert_eq!(row(&h, "Samples"), ["20000"]);
+        measured(&mut h);
+        assert_eq!(cell(&h, "Recording", "Duration").unwrap(), "20.00 s");
         // The figures the readings take from: amps, and a charge that is their integral.
         let mean = window.mean().unwrap();
         assert!(mean > 0.0018 && mean < 0.0025, "{mean}");
-        assert!(
-            h.query_by_label(&si(
-                window.integral(h.state().channels.as_ref().unwrap().timebase),
-                "C"
-            ))
-            .is_some()
-        );
+        let charge = window.integral(h.state().channels.as_ref().unwrap().timebase);
+        assert_eq!(cell(&h, "Recording", "Charge").unwrap(), si(charge, "C"));
+        assert_eq!(cell(&h, "In view", "Duration").unwrap(), "all of it");
     }
 
     /// The lane of markers takes no room over a recording that has none.
@@ -1973,13 +1956,13 @@ mod tests {
         assert!(trace(&[]) < trace(&three_markers()));
     }
 
-    /// With a Pro connected, a recording's main figures are in view without scrolling the panel.
+    /// With a Pro connected, all a recording's figures are in view in the window as it opens.
     #[test]
-    fn the_main_figures_are_in_view_beside_a_pros_controls() {
+    fn a_recordings_figures_are_in_view_beside_a_pros_controls() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("captures").join("demo.tickwave");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        write(&path, &messages(1000, 20_000, pulses, false, &[]));
+        write(&path, &messages(1000, 20_000, node, false, &[]));
         let mut bench = Bench::new(dir.path());
         bench.open(path.clone());
         let (mut h, instance) = rig(bench);
@@ -1987,10 +1970,15 @@ mod tests {
             .0
             .receive(recording_status(&instance, &path, None));
         settle(&mut h);
+        until(&mut h, "the wake-ups", |b| {
+            b.whole.as_ref().is_some_and(|w| w.wake_ups.is_some())
+        });
         h.step();
-        for name in ["Window  ", "Mean  ", "Peak  ", "Energy  "] {
-            let figure = h.get_by_label_contains(name).rect();
-            assert!(figure.left() > SIDE && figure.bottom() < 200.0, "{name}");
+        let foot = h.get_by_label("Record").rect().top();
+        for name in ["Battery", "Asleep", "Longest", "Mean", "Peak", "Energy"] {
+            let at = h.get_by_label(name).rect();
+            assert!(at.right() < 1080.0 && at.bottom() < foot, "{name} {at:?}");
+            assert!(cell(&h, "Recording", name).is_some(), "{name}");
         }
     }
 
@@ -2001,22 +1989,42 @@ mod tests {
         });
         h.step();
     }
-    /// What the panel says in the row `name`, a column each.
-    fn row(h: &Harness<'_, Bench>, name: &str) -> Vec<String> {
-        let line = h.get_by_label(name).rect();
-        let mut cells: Vec<(f32, String)> = h
-            .query_all_by(|node| node.role() == egui::accesskit::Role::Label)
-            .filter_map(|node| {
-                let at = node.rect();
-                let beside = at.left() > line.right()
-                    && at.right() < SIDE
-                    && (at.center().y - line.center().y).abs() < 3.0;
-                let node = node.accesskit_node();
-                beside.then(|| Some((at.left(), node.value().or(node.label())?)))?
-            })
-            .collect();
-        cells.sort_by(|a, b| a.0.total_cmp(&b.0));
-        cells.into_iter().map(|(_, words)| words).collect()
+    /// What the shelf says in the row `whose` under `name`, None without such a row or column.
+    fn cell<S>(h: &Harness<'_, S>, whose: &str, name: &str) -> Option<String> {
+        let head = h.query_by_label(name)?.rect();
+        let below = |at: &egui::Rect| at.top() > head.bottom();
+        let line = h.query_all_by_label(whose).map(|node| node.rect());
+        let line = line
+            .filter(below)
+            .min_by(|a, b| a.top().total_cmp(&b.top()))?;
+        // A row of the second table is none of the first's.
+        let second = h.query_by_label("Duration").map(|node| node.rect());
+        if second.is_some_and(|at| below(&at) && at.top() < line.top()) {
+            return None;
+        }
+        let beside = |at: egui::Rect| {
+            at.left() > line.right() && (at.center().y - line.center().y).abs() < 4.0
+        };
+        // The one that starts where the column does. Battery's name has its field after it, which
+        // is what goes by the name.
+        let node = h
+            .query_all_by(|node| node.value().or(node.label()).is_some())
+            .filter(|node| beside(node.rect()) && node.rect().left() < head.left() + 1.0)
+            .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))?;
+        let node = node.accesskit_node();
+        let says = node.value().or(node.label())?;
+        Some(says.split(", ").next()?.to_owned())
+    }
+    /// Opens the sheet of `control` and presses `entry` in it.
+    fn choose<S>(h: &mut Harness<'_, S>, control: &str, entry: &str) {
+        open_sheet(h, control);
+        h.get_by_label(entry).click_accesskit();
+        h.run_steps(2);
+    }
+    fn open_sheet<S>(h: &mut Harness<'_, S>, control: &str) {
+        h.get_by_role_and_label(egui::accesskit::Role::Button, control)
+            .click_accesskit();
+        h.run_steps(3);
     }
     /// 30 ms at 16.017 mA every second, and at 101.8 µA in between.
     fn node(i: u32) -> u16 {
@@ -2031,24 +2039,30 @@ mod tests {
         // Right after a 21st wake-up: its plain average is 4 % over the board's.
         let mut h = opened(dir.path(), &messages(1000, 20_100, node, false, &[]));
         measured(&mut h);
-        assert_eq!(row(&h, "Battery life"), ["15.8 days"]);
-        assert_eq!(row(&h, "Wake-ups"), ["20"]);
+        assert_eq!(cell(&h, "Recording", "Battery").unwrap(), "15.8 days");
+        assert_eq!(cell(&h, "Recording", "Wake-ups").unwrap(), "20");
         // Three wake-ups and the two periods between them.
-        let part = seconds(&h, 11.95)..seconds(&h, 14.05);
-        h.state_mut().select(part);
-        until(&mut h, "the selection's answer", |b| {
-            b.selection_statistics().is_some()
-        });
-        h.step();
-        assert_eq!(row(&h, "Battery life"), ["15.8 days", "15.8 days"]);
+        select(&mut h, 11.95, 14.05);
+        assert_eq!(cell(&h, "Recording", "Battery").unwrap(), "15.8 days");
+        assert_eq!(cell(&h, "A to B", "Battery").unwrap(), "15.8 days");
         // Compared with one that stopped on time, it draws the same.
-        click(&mut h, "Compare");
+        choose(&mut h, "demo", COMPARE);
         let even = dir.path().join("captures").join("even.tickwave");
         write(&even, &messages(1000, 20_000, node, false, &[]));
         h.state_mut().open(even);
         settle(&mut h);
         measured(&mut h);
         assert!(h.query_by_label("Mean now the same").is_some());
+    }
+    const COMPARE: &str = "Compare the next one with it";
+    /// Selects from `from` to `to`, in seconds, and waits for what was read there.
+    fn select(h: &mut Harness<'_, Bench>, from: f64, to: f64) {
+        let part = seconds(h, from)..seconds(h, to);
+        h.state_mut().select(part);
+        until(h, "the selection's answer", |b| {
+            b.selection_statistics().is_some()
+        });
+        h.step();
     }
 
     /// A flat 0 A may be a board asleep, or one that nothing feeds.
@@ -2088,39 +2102,36 @@ mod tests {
             ("Awake for", "30.00 ms"),
             ("Charge each", "480.5 µC"),
             ("Longest", "30.00 ms"),
-            ("Battery life", "15.8 days"),
+            ("Battery", "15.8 days"),
         ];
         for (name, words) in whole {
-            assert_eq!(row(&h, name), [words], "{name}");
+            assert_eq!(cell(&h, "Recording", name).unwrap(), words, "{name}");
         }
         h.state_mut().battery = 1000.0;
         h.step();
-        assert_eq!(row(&h, "Battery life"), ["71.9 days"]);
+        assert_eq!(cell(&h, "Recording", "Battery").unwrap(), "71.9 days");
         h.state_mut().battery = 220.0;
 
-        let select = |h: &mut Harness<'_, Bench>, from: f64, to: f64| {
-            let part = seconds(h, from)..seconds(h, to);
-            h.state_mut().select(part);
-            until(h, "the selection's answer", |b| {
-                b.selection_statistics().is_some()
-            });
-            h.step();
-        };
-        // Asleep all the while, then with one wake-up: the selection has the lower table alone.
-        let tables = |h: &Harness<'_, Bench>| h.query_all_by_label("Selection").count();
+        // Asleep all the while, then with one wake-up: the part has its figures alone.
         for (from, to) in [(12.1, 12.9), (12.5, 13.5)] {
             select(&mut h, from, to);
-            assert_eq!(tables(&h), 1, "from {from} s");
+            assert!(cell(&h, "A to B", "Mean").is_some(), "from {from} s");
             for (name, words) in whole {
-                assert_eq!(row(&h, name), [words], "{name} from {from} s");
+                let says = cell(&h, "Recording", name).unwrap();
+                assert_eq!(says, words, "{name} from {from} s");
+                assert_eq!(cell(&h, "A to B", name), None, "{name} from {from} s");
             }
         }
         // With three.
         select(&mut h, 12.5, 15.5);
-        assert_eq!(tables(&h), 2);
-        assert_eq!(row(&h, "Wake-ups"), ["19", "3"]);
-        assert_eq!(row(&h, "Awake for"), ["30.00 ms", "30.00 ms"]);
-        assert_eq!(row(&h, "Battery life"), ["15.8 days", "15.8 days"]);
+        for (name, words) in [
+            ("Wake-ups", "3"),
+            ("Awake for", "30.00 ms"),
+            ("Battery", "15.8 days"),
+        ] {
+            assert_eq!(cell(&h, "A to B", name).unwrap(), words, "{name}");
+        }
+        assert_eq!(cell(&h, "Recording", "Wake-ups").unwrap(), "19");
 
         h.state_mut().cursors.clear();
         h.state_mut().state.window = Window::At(seconds(&h, 12.1)..seconds(&h, 12.9));
@@ -2128,7 +2139,9 @@ mod tests {
             b.answer_now().is_some_and(|a| a.statistics.len() == 1)
         });
         h.step();
-        assert_eq!(row(&h, "Battery life"), ["15.8 days"]);
+        assert_eq!(cell(&h, "Recording", "Battery").unwrap(), "15.8 days");
+        assert_eq!(cell(&h, "In view", "Duration").unwrap(), "800.0 ms");
+        assert_eq!(cell(&h, "In view", "Battery"), None);
     }
 
     #[test]
@@ -2190,16 +2203,16 @@ mod tests {
         measured(&mut h);
         let found = h.state_mut().whole.as_mut().unwrap().wake_ups.take();
         h.step();
-        click(&mut h, "Compare");
+        choose(&mut h, "demo", COMPARE);
         assert!(h.state().compared.is_none());
         h.state_mut().whole.as_mut().unwrap().wake_ups = found;
         h.step();
-        click(&mut h, "Compare");
+        click(&mut h, COMPARE);
         assert!(h.state().compared.is_some());
     }
 
-    /// Figures kept from one recording stand over the graph of the next, with what changed. Both
-    /// are of whole recordings, whatever is selected.
+    /// A recording kept to compare with has a row under the next one's, with what changed. Both are
+    /// of whole recordings, whatever is selected.
     #[test]
     fn compare_sets_whole_recordings_against_each_other() {
         let dir = tempfile::tempdir().unwrap();
@@ -2209,36 +2222,34 @@ mod tests {
         let after = dir.path().join("captures").join("after.tickwave");
         write(&after, &messages(1000, 5_000, shorter, false, &[]));
         measured(&mut h);
-        click(&mut h, "Compare");
-        h.step();
-        assert!(h.query_by_label("Recording  20.00 s").is_some());
-        assert!(h.query_by_label("Compared  20.00 s").is_some());
+        choose(&mut h, "demo", COMPARE);
+        for whose in ["Recording", "Compared"] {
+            assert_eq!(cell(&h, whose, "Duration").unwrap(), "20.00 s", "{whose}");
+        }
         assert!(h.query_by_label("Mean now the same").is_some());
 
         h.state_mut().open(after);
         settle(&mut h);
         measured(&mut h);
-        assert!(h.query_by_label("Recording  5.000 s").is_some());
-        assert!(h.query_by_label("Compared  20.00 s").is_some());
+        for (name, now, then) in [
+            ("Duration", "5.000 s", "20.00 s"),
+            ("Awake for", "20.00 ms", "30.00 ms"),
+            ("Battery", "21.8 days", "15.8 days"),
+        ] {
+            assert_eq!(cell(&h, "Recording", name).unwrap(), now, "{name}");
+            assert_eq!(cell(&h, "Compared", name).unwrap(), then, "{name}");
+        }
         assert!(h.query_by_label("Mean now 27.5 % lower").is_some());
-        assert_eq!(row(&h, "Awake for"), ["20.00 ms", "30.00 ms"]);
-        assert_eq!(row(&h, "Battery life"), ["21.8 days", "15.8 days"]);
-        let about = &h.state().compared.as_ref().unwrap().figures.about;
-        assert_eq!(about, "demo.tickwave. 3.300 V. Low range, 350 mA setting");
+        let about = &h.state().compared.as_ref().unwrap().about;
+        assert_eq!(about, "demo.tickwave\nLow range, 350 mA setting");
 
         // A stretch of sleep is no answer to a whole recording.
-        let asleep = seconds(&h, 1.1)..seconds(&h, 1.9);
-        h.state_mut().select(asleep);
-        until(&mut h, "the selection's answer", |b| {
-            b.selection_statistics().is_some()
-        });
-        h.step();
-        assert!(h.query_by_label("Selection  800.0 ms").is_some());
+        select(&mut h, 1.1, 1.9);
+        assert_eq!(cell(&h, "A to B", "Duration").unwrap(), "800.0 ms");
         assert!(h.query_by_label("Mean now 27.5 % lower").is_some());
 
-        click(&mut h, "Compare");
-        h.step();
-        assert!(h.query_by_label_contains("Compared").is_none());
+        choose(&mut h, "after", "Stop comparing");
+        assert!(h.query_by_label("Compared").is_none());
     }
 
     #[test]
@@ -2284,9 +2295,9 @@ mod tests {
         }
     }
 
-    /// The line over the graph reads the selection, with the range that read it.
+    /// Each row of the shelf says on hover which range its samples were read on.
     #[test]
-    fn the_line_over_the_graph_names_the_range_a_selection_was_read_on() {
+    fn a_row_names_the_range_it_was_read_on() {
         let dir = tempfile::tempdir().unwrap();
         let mut stream = messages(1000, 20_000, pulses, false, &[]);
         // The high range from 12 to 17 s, the first half second of it lost, and the low range
@@ -2304,25 +2315,29 @@ mod tests {
             }
         }
         let mut h = opened(dir.path(), &stream);
-        h.step();
-        assert!(h.query_by_label("Both ranges, 350 mA setting").is_some());
+        measured(&mut h);
+        let about = |h: &mut Harness<'_, Bench>, whose: &str| {
+            let rows = h.state_mut().shelf_rows();
+            let row = rows.into_iter().find(|row| row.whose == whose);
+            row.expect(whose).about
+        };
+        assert_eq!(
+            about(&mut h, "Recording"),
+            "demo.tickwave\nBoth ranges, 350 mA setting"
+        );
         for (from, to, words) in [
-            (5.0, 6.0, "Low range, 350 mA setting"),
-            (15.0, 16.0, "High range, 350 mA setting"),
+            (5.0, 6.0, "Low range"),
+            (15.0, 16.0, "High range"),
             // One switch, inside the lost time, and then one there and one back.
-            (11.0, 13.0, "Both ranges, 350 mA setting"),
-            (14.0, 19.0, "Both ranges, 350 mA setting"),
-            (10.0, 18.0, "Both ranges, 350 mA setting"),
+            (11.0, 13.0, "Both ranges"),
+            (14.0, 19.0, "Both ranges"),
+            (10.0, 18.0, "Both ranges"),
         ] {
-            let selection = seconds(&h, from)..seconds(&h, to);
-            h.state_mut().select(selection);
-            until(&mut h, "the selection's answer", |b| {
-                b.selection_statistics().is_some()
-            });
-            h.step();
-            assert!(h.query_by_label(words).is_some(), "{from} s to {to} s");
-            let line = format!("Selection  {}", si(to - from, "s"));
-            assert!(h.query_by_label(&line).is_some(), "{line}");
+            select(&mut h, from, to);
+            assert_eq!(
+                about(&mut h, "A to B"),
+                format!("{from} s to {to} s\n{words}, 350 mA setting")
+            );
         }
     }
 
@@ -2332,6 +2347,8 @@ mod tests {
     fn time_outside_the_recording_reads_as_unmeasured() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
+        measured(&mut h);
+        assert_eq!(cell(&h, "Recording", "Unmeasured"), None, "nothing to say");
         let window = seconds(&h, 17.0)..seconds(&h, 27.0);
         h.state_mut().state.window = Window::At(window.clone());
         until(&mut h, "the window's answer", |b| {
@@ -2339,29 +2356,46 @@ mod tests {
                 .is_some_and(|a| a.statistics.first().is_some_and(|s| s.interval == window))
         });
         h.step();
-        assert!(h.query_by_label("3000").is_some(), "the samples reading");
-        assert!(h.query_by_label("10.00 s").is_some(), "the duration");
-        assert!(h.query_by_label("7.000 s").is_some(), "the time unmeasured");
+        assert_eq!(cell(&h, "In view", "Duration").unwrap(), "10.00 s");
+        assert_eq!(cell(&h, "In view", "Unmeasured").unwrap(), "7.000 s");
+        assert_eq!(cell(&h, "Recording", "Unmeasured").unwrap(), "none");
     }
 
     #[test]
     fn a_selection_reads_its_own_statistics_and_clears() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
+        measured(&mut h);
+        select(&mut h, 12.0, 14.0);
         let selection = seconds(&h, 12.0)..seconds(&h, 14.0);
-        h.state_mut().select(selection.clone());
-        until(&mut h, "the selection's answer", |b| {
-            b.selection_statistics().is_some()
-        });
         let i = h.state().channels.as_ref().unwrap().i.unwrap();
         let statistics = h.state().selection_statistics().unwrap();
         assert_eq!(statistics.channels[i].as_ref().unwrap().samples, 2000);
-        h.step();
-        assert_eq!(row(&h, "Samples"), ["20000", "2000"]);
-        click(&mut h, "Zoom to selection");
+        assert_eq!(cell(&h, "Recording", "Duration").unwrap(), "20.00 s");
+        assert_eq!(cell(&h, "A to B", "Duration").unwrap(), "2.000 s");
+        let ends = |h: &mut Harness<'_, Bench>| {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, "A to B")
+                .click_accesskit();
+            h.run_steps(3);
+        };
+        ends(&mut h);
+        click(&mut h, "Zoom to it");
         assert_eq!(h.state().state.window, Window::At(selection));
-        click(&mut h, "Clear");
-        assert_eq!(h.state().selection(), None);
+        settle(&mut h);
+        // Ends typed alike keep their row, to be typed on.
+        let at = seconds(&h, 13.0);
+        place(&mut h.state_mut().cursors, at..at);
+        h.run_steps(3);
+        assert_eq!(cell(&h, "A to B", "Mean").unwrap(), "–");
+        ends(&mut h);
+        // The graph has the same beside the flags.
+        let away = h.get_all_by_label("Take A and B away");
+        let lowest = away.max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+        lowest.unwrap().click_accesskit();
+        h.step();
+        h.step();
+        assert_eq!(h.state().cursors.ticks(), [None, None]);
+        assert!(h.query_by_label("A to B").is_none());
     }
 
     /// Presses at `from`, drags to `to` and lets go, with `modifiers` held.
@@ -2391,8 +2425,7 @@ mod tests {
         h.step();
     }
 
-    /// A drag selects with Shift, or with Select on, and pans otherwise. Either end can be moved
-    /// afterwards, and a click leaves both alone.
+    /// A drag selects with Shift and pans without. Either end can be moved afterwards.
     #[test]
     fn a_drag_selects_and_an_end_can_be_moved() {
         const NONE: egui::Modifiers = egui::Modifiers::NONE;
@@ -2433,15 +2466,46 @@ mod tests {
         until(&mut h, "the longer selection's answer", |b| {
             b.selection_statistics().is_some()
         });
+    }
 
-        let kept = h.state().selection();
-        drag(&mut h, at(8.0), at(8.0), NONE);
-        assert_eq!(h.state().selection(), kept, "a click leaves it");
-
-        click(&mut h, "Select");
-        drag(&mut h, at(13.0), at(10.0), NONE);
-        near(&h, 10.0, 13.0);
-        assert_eq!(h.state().state.window, window);
+    /// What the shelf says of the part changes with it, and never how tall the shelf is: the rows
+    /// would move under the pointer.
+    #[test]
+    fn the_rows_stay_where_they_are_through_a_zoom_and_a_drag() {
+        const SHIFT: egui::Modifiers = egui::Modifiers::SHIFT;
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(dir.path(), &messages(1000, 20_000, node, true, &[]));
+        measured(&mut h);
+        let row = |h: &Harness<'_, Bench>| drawn(h, "DIO3").expect("the pin's name").top();
+        let before = row(&h);
+        h.state_mut().state.window = Window::At(seconds(&h, 5.0)..seconds(&h, 15.0));
+        settle(&mut h);
+        assert_eq!(row(&h), before, "zoomed in");
+        let shown = h.state().shown.as_ref().unwrap();
+        let (plot, y) = (shown.plot.clone(), shown.ground.center().y);
+        let at = |s: f32| egui::pos2(plot.start + (s - 5.0) / 10.0 * (plot.end - plot.start), y);
+        // Over five wake-ups, which have a row of their own once the pointer is up.
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: SHIFT,
+        };
+        h.event_modifiers(egui::Event::PointerMoved(at(6.5)), SHIFT);
+        h.step();
+        h.event_modifiers(button(at(6.5), true), SHIFT);
+        h.step();
+        for s in [7.0, 9.0, 11.5] {
+            h.event_modifiers(egui::Event::PointerMoved(at(s)), SHIFT);
+            until(&mut h, "what was read there", |b| {
+                b.selection_statistics().is_some()
+            });
+            assert_eq!(row(&h), before, "dragged to {s} s");
+        }
+        assert_eq!(cell(&h, "A to B", "Wake-ups"), None);
+        h.event_modifiers(button(at(11.5), false), SHIFT);
+        h.run_steps(3);
+        assert_eq!(cell(&h, "A to B", "Wake-ups").unwrap(), "5");
     }
 
     /// Over a pin's row an end goes to the change next to it, so a pulse can be measured exactly.
@@ -2449,6 +2513,8 @@ mod tests {
     fn a_selections_end_snaps_to_a_pins_change() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, true, &[]));
+        // The rows move up as the figures come.
+        measured(&mut h);
         h.state_mut().state.window = Window::At(seconds(&h, 8.0)..seconds(&h, 10.0));
         settle(&mut h);
         let plot = h.state().shown.as_ref().unwrap().plot.clone();
@@ -2541,81 +2607,6 @@ mod tests {
         });
     }
 
-    #[test]
-    fn fit_y_goes_off_at_the_range_drawn_and_back_on() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
-        let drawn = h.state().shown.as_ref().unwrap().y;
-        click(&mut h, "Fit Y");
-        assert_eq!(
-            h.state().state.y,
-            Y::Fixed {
-                low: drawn.0,
-                high: drawn.1
-            }
-        );
-        click(&mut h, "Fit Y");
-        assert_eq!(h.state().state.y, Y::Fit);
-    }
-
-    /// With Fit Y on, the wheel over the current's scale changes nothing: it would turn Fit Y off
-    /// unasked. Off, it zooms the scale, and over the trace it zooms time either way.
-    #[test]
-    fn the_scale_takes_the_wheel_only_with_fit_y_off() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
-        assert!(h.state().shown.as_ref().unwrap().scales.is_empty());
-        click(&mut h, "Fit Y");
-        h.step();
-        let scale = h.state().shown.as_ref().unwrap().scales[0];
-        click(&mut h, "Fit Y");
-        h.step();
-        let window = h.state().window_width();
-        wheel(&mut h, scale.center());
-        assert_eq!(h.state().state.y, Y::Fit);
-        assert_eq!(h.state().window_width(), window);
-        click(&mut h, "Fit Y");
-        h.step();
-        let fixed = h.state().state.y;
-        wheel(&mut h, scale.center());
-        let zoomed = h.state().state.y;
-        assert!(
-            matches!(zoomed, Y::Fixed { .. }) && zoomed != fixed,
-            "{zoomed:?}"
-        );
-        assert_eq!(h.state().window_width(), window);
-        wheel(&mut h, scale.center() + vec2(300.0, 0.0));
-        assert!(h.state().window_width() < window);
-    }
-
-    #[test]
-    fn a_span_preset_follows_at_its_width_or_keeps_a_moved_windows_end() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
-        let whole = h.state().state.window.clone();
-        h.state_mut().state.window = Window::Follow {
-            span: seconds(&h, 10.0),
-        };
-        h.step();
-        click(&mut h, "1s");
-        assert_eq!(
-            h.state().state.window,
-            Window::Follow {
-                span: seconds(&h, 1.0)
-            }
-        );
-        let moved = seconds(&h, 5.0)..seconds(&h, 15.0);
-        h.state_mut().state.window = Window::At(moved);
-        h.step();
-        click(&mut h, "1s");
-        assert_eq!(
-            h.state().state.window,
-            Window::At(seconds(&h, 14.0)..seconds(&h, 15.0))
-        );
-        click(&mut h, "All");
-        assert_eq!(h.state().state.window, whole);
-    }
-
     /// The odd one out is what drains a battery, and one long wake-up in hundreds is a hair's
     /// width on the graph.
     #[test]
@@ -2630,8 +2621,8 @@ mod tests {
         };
         let mut h = opened(dir.path(), &messages(1000, 20_000, odd, false, &[]));
         measured(&mut h);
-        assert_eq!(row(&h, "Longest"), ["200.0 ms"]);
-        click(&mut h, "Show the longest, at 7.00 s");
+        assert_eq!(cell(&h, "Recording", "Longest").unwrap(), "200.0 ms");
+        click(&mut h, "200.0 ms, show the longest");
         let part = seconds(&h, 7.0)..seconds(&h, 7.2);
         assert_eq!(h.state().selection(), Some(part));
         assert_eq!(
@@ -2640,18 +2631,37 @@ mod tests {
         );
     }
 
+    /// Voltage and power have a row once asked for, always in the same order, and a row's scale
+    /// stays as it is while others come and go.
     #[test]
-    fn each_quantity_draws_its_own_channel() {
+    fn a_rows_scale_stays_while_others_come_and_go() {
+        use escapement_tickwave_egui::Y;
         let dir = tempfile::tempdir().unwrap();
         let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &[]));
-        // Up to 16 mA of current, against half of 3.3 V.
-        assert!(h.state().shown.as_ref().unwrap().y.1 < 0.1);
-        h.get_by_role_and_label(egui::Role::Button, "Voltage")
-            .click();
+        let channels = h.state().channels.as_ref().unwrap();
+        let (i, v, p) = (channels.i, channels.v, channels.p);
+        let drawn = |h: &Harness<'_, Bench>| {
+            let traces = h.state().page.traces.iter();
+            traces.map(|t| Some(t.channel)).collect::<Vec<_>>()
+        };
+        assert_eq!(drawn(&h), [i]);
+        // Its columns have the same names.
+        click(&mut h, "Figures");
+        choose(&mut h, "Row", "Power");
+        assert_eq!(drawn(&h), [i, p]);
+        let held = Y::Fixed {
+            low: 0.0,
+            high: 0.1,
+        };
+        h.state_mut().page.traces[1].y = held;
+        click(&mut h, "Voltage");
         h.step();
-        settle(&mut h);
-        let y = h.state().shown.as_ref().unwrap().y;
-        assert!(y.0 <= 1.65 && y.1 >= 1.65, "{y:?}");
+        assert_eq!(drawn(&h), [i, v, p]);
+        assert_eq!(h.state().page.traces[2].y, held);
+        click(&mut h, "Voltage");
+        h.step();
+        assert_eq!(drawn(&h), [i, p]);
+        assert_eq!(h.state().page.traces[1].y, held);
     }
 
     #[test]
@@ -2660,15 +2670,13 @@ mod tests {
         let markers = three_markers();
         let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &markers));
         h.step();
-        assert!(h.query_by_label("3 received").is_some());
-        assert!(
-            h.query_by_label("1 marker-loss report. Some markers are missing.")
-                .is_some()
-        );
+        open_sheet(&mut h, "3 markers");
+        h.get_by_label("The probe lost markers once. Some are missing.");
         let whole = h.state().state.window.clone();
         click(&mut h, "2 s · 40 · step 0");
         assert_eq!(h.state().state.window, whole, "it is in view");
-        click(&mut h, "10s");
+        h.state_mut().state.window = Window::At(seconds(&h, 5.0)..seconds(&h, 15.0));
+        settle(&mut h);
         click(&mut h, "2 s · 40 · step 0");
         let at = seconds(&h, 2.0);
         match &h.state().state.window {
@@ -2679,7 +2687,8 @@ mod tests {
             b.answer_now()
                 .is_some_and(|a| a.markers.successor.is_some())
         });
-        click(&mut h, "Select to next marker");
+        h.step();
+        click(&mut h, "Measure from it to the next one");
         assert_eq!(h.state().selection(), Some(at..seconds(&h, 4.0)));
     }
 
@@ -2692,8 +2701,9 @@ mod tests {
             dir.path(),
             &messages(1000, 20_000, pulses, false, &three_markers()),
         );
-        click(&mut h, "10s");
-        click(&mut h, "2 s · 40 · step 0");
+        h.state_mut().state.window = Window::At(seconds(&h, 0.0)..seconds(&h, 10.0));
+        settle(&mut h);
+        choose(&mut h, "3 markers", "2 s · 40 · step 0");
         settle(&mut h);
         let first = h
             .state()
@@ -2701,8 +2711,22 @@ mod tests {
             .note
             .clone()
             .expect("the list's pick in the lane");
+        // The sheet goes, so that nothing lies over the lane.
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
         let width = h.state().window_width();
-        let label = drawn(&h, "41 step 1").expect("the lane draws the next marker");
+        press_marker(&mut h, "41 step 1");
+        let at = seconds(&h, 4.0);
+        assert_eq!(h.state().marker_selected.map(|m| m.tick), Some(at));
+        assert!(h.state().state.note.as_ref().is_some_and(|n| *n != first));
+        assert_eq!(
+            h.state().state.window,
+            Window::At(at - width / 2..at - width / 2 + width)
+        );
+    }
+    /// Presses the marker that the lane draws as `words`.
+    fn press_marker(h: &mut Harness<'_, Bench>, words: &str) {
+        let label = drawn(h, words).expect("the lane draws it");
         h.event(egui::Event::PointerMoved(label.center()));
         h.step();
         for pressed in [true, false] {
@@ -2714,13 +2738,20 @@ mod tests {
             });
             h.step();
         }
-        let at = seconds(&h, 4.0);
-        assert_eq!(h.state().marker_selected.map(|m| m.tick), Some(at));
-        assert!(h.state().state.note.as_ref().is_some_and(|n| *n != first));
-        assert_eq!(
-            h.state().state.window,
-            Window::At(at - width / 2..at - width / 2 + width)
+    }
+
+    /// With the whole recording in view, a marker pressed in the lane is in view already.
+    #[test]
+    fn a_marker_pressed_in_the_lane_leaves_the_whole_recording_in_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = opened(
+            dir.path(),
+            &messages(1000, 20_000, pulses, false, &three_markers()),
         );
+        let whole = h.state().state.window.clone();
+        press_marker(&mut h, "41 step 1");
+        assert!(h.state().marker_selected.is_some());
+        assert_eq!(h.state().state.window, whole);
     }
 
     /// The lane over the graph comes with a live recording's first marker, and takes no room
@@ -2909,104 +2940,74 @@ mod tests {
         let mut h = opened(dir.path(), &dio_edges());
         let channels = h.state().channels.as_ref().unwrap();
         assert_eq!((channels.i, channels.lanes.len()), (None, 4));
-        h.step();
-        let csv = h.get_by_label("Export CSV…");
-        assert!(csv.accesskit_node().is_disabled());
         // Shorter than the span, it opens whole.
         let answer = h.state().answer().unwrap();
         assert_eq!(Some(answer.window.clone()), answer.extent);
-        // No pairs: no trace to choose, and no readings of them. Each pin's edges instead.
-        for absent in [
-            "Current",
-            "Voltage",
-            "Power",
-            "Samples",
-            "Mean",
-            "Unmeasured",
-        ] {
+        // No pairs: no trace to add, and no readings of them. How often each pin changed instead.
+        for absent in ["Row", "Current", "Battery", "Mean", "Unmeasured"] {
             assert!(h.query_by_label(absent).is_none(), "{absent}");
         }
-        until(&mut h, "the edges", |b| !b.edges.is_empty());
+        until(&mut h, "the changes", |b| !b.edges.is_empty());
         h.step();
-        h.get_by_label("DIO3 edges");
-        h.get_by_label("40");
-        h.get_by_label("2.100 s");
+        assert_eq!(cell(&h, "Recording", "Duration").unwrap(), "2.100 s");
+        assert_eq!(cell(&h, "Recording", "DIO0 changes").unwrap(), "0");
+        assert_eq!(cell(&h, "Recording", "DIO3 changes").unwrap(), "40");
+        select(&mut h, 0.51, 1.01);
+        assert_eq!(cell(&h, "A to B", "DIO3 changes").unwrap(), "10");
+        open_sheet(&mut h, "demo");
+        let csv = h.get_by_label("Export A to B as CSV…");
+        assert!(csv.accesskit_node().is_disabled());
     }
 
-    /// A press meant for one of them never lands on another.
+    /// An export says whether it takes the recording or the part from A to B.
     #[test]
-    fn the_file_buttons_stay_put_when_something_is_selected() {
+    fn an_export_says_what_it_takes() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = opened(dir.path(), &messages(1000, 3_000, pulses, false, &[]));
         measured(&mut h);
-        let buttons = |h: &Harness<'_, Bench>| {
-            [
-                "Open…",
-                "Discard…",
-                "Save as…",
-                "Compare",
-                "Export CSV…",
-                "Export sigrok…",
-            ]
-            .map(|name| h.get_by_label(name).rect())
-        };
-        let before = buttons(&h);
-        let part = seconds(&h, 1.0)..seconds(&h, 2.0);
-        h.state_mut().select(part);
-        h.run_steps(5);
-        assert_eq!(buttons(&h), before);
+        open_sheet(&mut h, "demo");
+        h.get_by_label("Export it as CSV…");
+        h.get_by_label("Export it as sigrok, for PulseView…");
+        select(&mut h, 1.0, 2.0);
+        h.get_by_label("Export A to B as CSV…");
+        h.get_by_label("Export A to B as sigrok, for PulseView…");
     }
 
-    /// The list of recordings names the open one, and Discard asks, with its folder, before it
-    /// deletes it.
+    /// Deleting the open recording asks first, and names the file with its folder.
     #[test]
-    fn discard_asks_in_the_panel_then_deletes() {
+    fn delete_asks_then_deletes() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = opened(dir.path(), &messages(1000, 3_000, pulses, false, &[]));
         let path = dir.path().join("captures").join("demo.tickwave");
-        let kept = h
-            .get_all_by_label("Kept on disk")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::ComboBox)
-            .expect("the kept list");
-        assert_eq!(
-            kept.accesskit_node().value().as_deref(),
-            Some("demo.tickwave")
+        let asks = format!(
+            "{} goes from your disk. It can't be undone.",
+            path.display()
         );
-        // The graph leaves the question room on the frame after it opens.
-        click(&mut h, "Discard…");
-        h.run_steps(2);
-        let folder = path.parent().unwrap().display();
-        h.get_by_label(&format!(
-            "Delete demo.tickwave from {folder}? It cannot be undone."
-        ));
+        choose(&mut h, "demo", "Delete it…");
+        h.get_by_label(&asks);
         assert!(path.exists());
         click(&mut h, "Back");
         h.run_steps(2);
-        assert!(h.query_by_label_contains("Delete demo").is_none());
-        click(&mut h, "Discard…");
-        h.run_steps(2);
+        assert!(h.query_by_label(&asks).is_none());
+        assert!(path.exists());
+        choose(&mut h, "demo", "Delete it…");
         click(&mut h, "Delete");
         until(&mut h, "the deletion", |b| {
             b.io.is_none() && b.path.is_none()
         });
         assert!(!path.exists());
         h.step();
-        h.get_by_label("Recording discarded.");
+        h.get_by_label("Recording deleted.");
     }
 
     /// A note that markers were lost sits above the marker that follows the loss.
     #[test]
     fn a_marker_loss_is_noted_above_its_marker() {
         let dir = tempfile::tempdir().unwrap();
-        let markers: Vec<Marker> = (0..3)
-            .map(|n| Marker {
-                time_ns: 2_000_000_000 * (u64::from(n) + 1),
-                number: 40 + n,
-                label: format!("step {n}").into_bytes(),
-            })
-            .collect();
+        let markers = three_markers();
         let mut h = opened(dir.path(), &messages(1000, 20_000, pulses, false, &markers));
         h.step();
+        open_sheet(&mut h, "3 markers");
         let note = h.get_by_label("Markers lost here").rect();
         let marker = h.get_by_label("2 s · 40 · step 0").rect();
         assert!(note.bottom() <= marker.top(), "{note:?} {marker:?}");
@@ -3067,15 +3068,22 @@ mod tests {
         });
         assert!(h.state().0.recovered.contains(&path), "listed as kept");
         h.step();
-        assert!(h.get_by_label("Export CSV…").accesskit_node().is_disabled());
         assert!(h.query_by_label("DIO changes lost 3 times").is_some());
         until(&mut h, "the marker list", |b| {
             b.answer_now().is_some_and(|a| a.markers.list.is_some())
         });
-        assert!(
-            h.query_by_label("2 marker-loss reports. Some markers are missing.")
-                .is_some()
-        );
+        open_sheet(&mut h, "0 markers");
+        h.get_by_label("The probe lost markers twice. Some are missing.");
+        open_sheet(&mut h, "live");
+        for waits in [
+            "Save a copy as…",
+            "Export it as CSV…",
+            "Delete it…",
+            COMPARE,
+        ] {
+            let entry = h.get_by_label(waits);
+            assert!(entry.accesskit_node().is_disabled(), "{waits}");
+        }
 
         // Picked from the list, it stays live; nothing repairs it under the writer.
         h.state_mut().0.open(path.clone());
@@ -3104,6 +3112,10 @@ mod tests {
             writer.ingest(message).unwrap();
         }
         assert!(writer.close().unwrap());
+        // Another one, to open instead.
+        let other = path.with_file_name("other.tickwave");
+        write(&other, &messages(1000, 1_000, pulses, false, &[]));
+        h.state_mut().0.recovered.push(other);
         // Hold the file thread, so the view must read the finished file before any compaction.
         let (hold, held) = mpsc::channel();
         h.state_mut().0.io = Some(Io::Thread(held));
@@ -3118,14 +3130,10 @@ mod tests {
             .receive(recording_status(&instance, &path, None));
         assert_eq!(h.state().0.compactions.len(), 1);
         h.step();
-        let kept = h
-            .get_all_by_label("Kept on disk")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::ComboBox)
-            .expect("the kept list");
-        assert!(
-            kept.accesskit_node().is_disabled(),
-            "kept list off while compacting"
-        );
+        for waits in ["Save a copy as…", "Open a file…", "other"] {
+            let entry = h.get_by_label(waits);
+            assert!(entry.accesskit_node().is_disabled(), "{waits}");
+        }
         until(&mut h, "the whole file before compacting", |b| {
             b.answer_now()
                 .and_then(|a| a.extent.clone())
@@ -3136,10 +3144,11 @@ mod tests {
         settle(&mut h);
         assert_compacted(&path);
         assert_eq!(h.state().0.notice, None);
+        assert!(!h.get_by_label("other").accesskit_node().is_disabled());
     }
 
-    /// A recording whose stream has ended waits for its file to be written: the panel says so in
-    /// place of Stop, keeps the file's buttons off, and takes the file once it is whole.
+    /// A recording whose stream has ended waits for its file to be written: the foot says so in
+    /// place of Stop, what is done with the file waits, and the file is taken once it is whole.
     #[test]
     fn a_stopped_recording_says_its_file_is_being_finished() {
         for energy in [true, false] {
@@ -3166,7 +3175,9 @@ mod tests {
             h.state_mut()
                 .0
                 .receive(status(Some(writer.snapshots()), false));
+            until(&mut h, "the view", |b| b.viewer.is_some());
             h.step();
+            h.get_by_label("Stop");
             h.state_mut()
                 .0
                 .receive(status(Some(writer.snapshots()), true));
@@ -3180,14 +3191,16 @@ mod tests {
                 h.query_by_label("Finishing the file…").is_some(),
                 "energy {energy}"
             );
-            assert!(h.query_by_label("Stop recording").is_none());
-            assert!(h.get_by_label("Save as…").accesskit_node().is_disabled());
+            assert!(h.query_by_label("Stop").is_none());
+            open_sheet(&mut h, "live");
+            let save = "Save a copy as…";
+            assert!(h.get_by_label(save).accesskit_node().is_disabled());
             assert!(writer.close().unwrap());
             h.state_mut().0.receive(status(None, false));
             until(&mut h, "the compaction", |b| !b.busy());
             settle(&mut h);
             assert!(h.query_by_label("Finishing the file…").is_none());
-            assert!(!h.get_by_label("Save as…").accesskit_node().is_disabled());
+            assert!(!h.get_by_label(save).accesskit_node().is_disabled());
         }
     }
 
@@ -3351,7 +3364,9 @@ mod tests {
             until(&mut h, "the recording's view", |b| b.viewer.is_some());
             h.step();
             assert_eq!(h.state().0.state.window, Window::Follow { span });
-            h.get_by_label("1s").click();
+            h.state_mut().0.state.window = Window::Follow {
+                span: i64::from(rate),
+            };
             h.step();
             assert!(writer.close().unwrap());
             h.state_mut()

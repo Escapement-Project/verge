@@ -40,9 +40,9 @@ const WAKES: &str = "Found in the current once the recording has ended. A wake-u
 /// A row of the shelf: what the board did over a recording or a part of one.
 #[derive(Clone)]
 pub(super) struct Row {
-    whose: &'static str,
+    pub(super) whose: &'static str,
     /// Which recording it is or which part, and on which range it was read.
-    about: String,
+    pub(super) about: String,
     /// The current on average.
     mean: Option<f64>,
     /// None where there is nothing to say of how the board sleeps.
@@ -72,8 +72,9 @@ impl Row {
                 Some(None) => figure(ui, "–"),
                 Some(Some(cycle)) if *name == "Longest" && shows => {
                     let says = format!("Shows it, at {:.2} s.", cycle.longest_at);
-                    let by = link(ui, Role::Figures, &value(&cycle)).on_hover_text(says);
-                    if named(by, "Show the longest").clicked() {
+                    let words = value(&cycle);
+                    let by = link(ui, Role::Figures, &words).on_hover_text(says);
+                    if named(by, &format!("{words}, show the longest")).clicked() {
                         asked = Some(cycle);
                     }
                 }
@@ -130,8 +131,12 @@ pub(super) struct Page {
     open: Option<Open>,
     /// The quantities with a row.
     rows: Vec<Quantity>,
-    traces: Vec<TraceState>,
+    pub(super) traces: Vec<TraceState>,
     shelf: bool,
+    /// How tall the shelf's figures were, which it keeps while the next recording's are read.
+    figures: f32,
+    /// Whether A to B has a row of wake-ups.
+    part_sleeps: bool,
     trail: Trail,
     /// The recordings in the list, in small; None for one that can't be read.
     small: HashMap<PathBuf, Option<Small>>,
@@ -145,6 +150,8 @@ impl Default for Page {
             rows: vec![Quantity::Current],
             traces: Vec::new(),
             shelf: true,
+            figures: 0.0,
+            part_sleeps: false,
             trail: Trail::default(),
             small: HashMap::new(),
             reading: None,
@@ -1183,7 +1190,9 @@ impl Bench {
             if let Some(small) = small {
                 small.paint(ui, at.shrink2(vec2(0.0, 8.0)), p);
             }
-            if named(by, &name).clicked() {
+            let by = by.on_hover_text(path.display().to_string());
+            by.widget_info(|| WidgetInfo::labeled(egui::Role::Button, idle, &*name));
+            if by.clicked() {
                 open = Some(path.clone());
             }
         }
@@ -1337,6 +1346,7 @@ impl Bench {
             .hline(edge.x_range(), edge.top(), Stroke::new(1.0, face.hair));
         let rows = self.shelf_rows();
         let (Some(whole), Some(channels)) = (rows.first(), &self.channels) else {
+            ui.set_min_height(self.page.figures);
             quiet(ui, "Reading…");
             return;
         };
@@ -1355,6 +1365,16 @@ impl Bench {
             (rows.iter()).any(|row| row.rhythm.is_some_and(|r| r.cycle.flatten().is_some()));
         let missing = |row: &Row| row.unmeasured.is_some_and(|s| s > 0.0);
         let holes = missing(whole) || (self.live.is_none() && rows.iter().any(missing));
+        // The part's row of wake-ups comes and goes only between drags, for the same reason.
+        if !ui.input(|i| i.pointer.any_down()) {
+            let part = rows.iter().find(|row| row.whose == A_TO_B);
+            self.page.part_sleeps = part.is_some_and(|row| row.rhythm.is_some());
+        }
+        let part_sleeps = self.page.part_sleeps;
+        let sleeping = |row: &Row| match row.whose {
+            A_TO_B => part_sleeps,
+            _ => row.rhythm.is_some(),
+        };
         let note = (rows.iter().find(|row| row.whose == "Compared"))
             .and_then(|kept| Some(change(whole.mean? / kept.mean?)));
         let mut longest = None;
@@ -1387,10 +1407,9 @@ impl Bench {
                         }
                     }
                     ui.end_row();
-                    for row in rows.iter().filter(|row| figures || row.rhythm.is_some()) {
+                    for row in rows.iter().filter(|row| figures || sleeping(row)) {
                         let whose = if row.whose == A_TO_B && figures {
-                            let by = link(ui, Role::Label, row.whose);
-                            let by = named(by, "A and B");
+                            let by = named(link(ui, Role::Label, row.whose), row.whose);
                             ends = Some(by.clone());
                             by
                         } else {
@@ -1413,7 +1432,7 @@ impl Bench {
                                 let (words, ink) = match row.unmeasured {
                                     Some(s) if s > 0.0 => (si(s, "s"), face.attention_ink),
                                     Some(_) => ("none".to_owned(), face.ink_2),
-                                    None => ("…".to_owned(), face.ink),
+                                    None => (String::new(), face.ink),
                                 };
                                 ui.label(text(Role::Figures, words).color(ink));
                             }
@@ -1432,6 +1451,7 @@ impl Bench {
             ui.add_space(space::S);
             table(ui, false, true);
         }
+        self.page.figures = ui.min_rect().height();
         if let Some(cycle) = longest {
             self.show_longest(&cycle);
         }
@@ -1443,7 +1463,7 @@ impl Bench {
     }
 
     /// The shelf's rows, the whole recording first; none until it is read.
-    fn shelf_rows(&mut self) -> Vec<Row> {
+    pub(super) fn shelf_rows(&mut self) -> Vec<Row> {
         let (Some(answer), Some(whole)) = (self.answer_now(), self.whole_row()) else {
             return Vec::new();
         };
@@ -1453,15 +1473,22 @@ impl Bench {
             whose: "Compared",
             ..kept
         }));
-        // The whole recording in view says nothing new.
-        let window = answer.statistics.first();
-        if let Some(window) = window.filter(|s| answer.extent.as_ref() != Some(&s.interval)) {
-            rows.extend(self.part("In view", &window.interval, Some(window)));
-        }
+        // One part, whichever: a row that came with B would move the graph under the drag that
+        // places it.
         if let [Some(a), Some(b)] = self.cursors.ticks() {
             let part = a.min(b)..a.max(b);
             let read = answer.statistics.get(1).filter(|s| s.interval == part);
             rows.extend(self.part(A_TO_B, &part, read));
+        } else if let Some(window) = answer.statistics.first() {
+            let mut part = self.part("In view", &window.interval, Some(window));
+            if let Some(part) = &mut part
+                && answer.extent.as_ref() == Some(&window.interval)
+            {
+                part.figures.fill(String::new());
+                part.figures[0] = "all of it".to_owned();
+                part.unmeasured = None;
+            }
+            rows.extend(part);
         }
         rows
     }
@@ -1906,7 +1933,8 @@ fn pill(ui: &mut Ui, words: &str, on: bool) -> Response {
 
 /// One of several, with what it means under it.
 fn option(ui: &mut Ui, p: &Palette, words: &str, says: &str, on: bool) -> Response {
-    line(ui, p, words, says, on, |ui, at, ink| {
+    let radio = egui::Role::RadioButton;
+    line(ui, p, (radio, words, says), on, |ui, at, ink| {
         ui.painter().circle_stroke(at, 6.0, Stroke::new(1.3, ink));
         if on {
             ui.painter().circle_filled(at, 3.2, ink);
@@ -1916,7 +1944,8 @@ fn option(ui: &mut Ui, p: &Palette, words: &str, says: &str, on: bool) -> Respon
 
 /// Shown or not, with what it is under it.
 fn tick(ui: &mut Ui, p: &Palette, words: &str, says: &str, on: bool) -> Response {
-    line(ui, p, words, says, on, |ui, at, ink| {
+    let check = egui::Role::CheckBox;
+    line(ui, p, (check, words, says), on, |ui, at, ink| {
         let square = Rect::from_center_size(at, vec2(12.0, 12.0));
         ui.painter()
             .rect_stroke(square, 2.0, Stroke::new(1.3, ink), StrokeKind::Inside);
@@ -1929,8 +1958,7 @@ fn tick(ui: &mut Ui, p: &Palette, words: &str, says: &str, on: bool) -> Response
 fn line(
     ui: &mut Ui,
     p: &Palette,
-    words: &str,
-    says: &str,
+    (role, words, says): (egui::Role, &str, &str),
     on: bool,
     sign: impl FnOnce(&Ui, egui::Pos2, Color32),
 ) -> Response {
@@ -1965,7 +1993,7 @@ fn line(
         says_,
         dim(p.ink_2),
     );
-    by.widget_info(|| WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), on, words));
+    by.widget_info(|| WidgetInfo::selected(role, ui.is_enabled(), on, words));
     by
 }
 
