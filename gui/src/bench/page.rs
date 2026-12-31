@@ -788,7 +788,10 @@ impl Bench {
             .is_some_and(|s| s.refused == Some(Refusal::Update));
         said.extend(self.notice.clone().map(|why| (why, update)));
         if let Some(status) = self.status.as_ref().filter(|s| s.connected) {
-            if let Some(EnergyTotal::Failed(_)) = status.total {
+            // The notice of it says so as it happens, and goes.
+            if self.notice.is_none()
+                && let Some(EnergyTotal::Failed(_)) = status.total
+            {
                 let why = "The last recording broke off: the probe fell behind reading its \
                            samples. Recording again clears it.";
                 said.push((why.to_owned(), false));
