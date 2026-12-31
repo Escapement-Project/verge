@@ -31,7 +31,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant, SystemTime};
 
+mod controls;
 mod page;
+mod shelf;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Quantity {
@@ -409,7 +411,7 @@ pub struct Bench {
     /// of them.
     dio_lost: Option<(u64, String)>,
     /// The recording kept to compare with, whichever is open since.
-    compared: Option<page::Row>,
+    compared: Option<shelf::Row>,
     /// The battery whose life the panel works out, in mAh.
     battery: f64,
     page: page::Page,
@@ -2319,7 +2321,7 @@ mod tests {
         measured(&mut h);
         let about = |h: &mut Harness<'_, Bench>, whose: &str| {
             let rows = h.state_mut().shelf_rows();
-            let row = rows.into_iter().find(|row| row.whose == whose);
+            let row = rows.into_iter().find(|row| row.of.words() == whose);
             row.expect(whose).about
         };
         assert_eq!(
@@ -3883,9 +3885,8 @@ mod tests {
     /// Five runs of 10 s, frames paced at 60 a second: the pointer off the graph, sweeping across
     /// the trace and across DIO3, and resting on each, moved to another column every second. A
     /// rest also gives the time from the move to the first frame whose reading isn't still
-    /// measuring. `VERGE_FIGURES_TRACE` and `VERGE_FIGURES_LANE` (`x,y`, the sweep's left end, 590
-    /// points wide) place the rows, and `VERGE_FIGURES_SHOT` saves the opened graph there. Build
-    /// for release and hold the process to one core.
+    /// measuring. `VERGE_FIGURES_SHOT` saves the opened graph there. Build for release and hold the
+    /// process to one core.
     ///
     ///     taskset -c 0 cargo test --release -p escapement-verge-gui pointer_figures -- --ignored --nocapture
     #[test]
@@ -3896,9 +3897,6 @@ mod tests {
         });
         let seconds: u32 =
             std::env::var("VERGE_FIGURES_SECONDS").map_or(600, |v| v.parse().unwrap());
-        let trace = point(&std::env::var("VERGE_FIGURES_TRACE").unwrap_or("450,250".into()));
-        let lane = point(&std::env::var("VERGE_FIGURES_LANE").unwrap_or("450,474".into()));
-        let width = 590;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("finished.tickwave");
         let mut stream = messages(rate, rate * seconds, pulses, true, &[]);
@@ -3936,7 +3934,11 @@ mod tests {
         if let Ok(shot) = std::env::var("VERGE_FIGURES_SHOT") {
             h.render().unwrap().save(shot).unwrap();
         }
-        // The reading the probe shows for a row, by its name, from the AccessKit tree.
+        let plot = h.state().shown.as_ref().unwrap().plot.clone();
+        let row = |name| egui::pos2(plot.start + 10.0, drawn(&h, name).unwrap().center().y);
+        let (trace, lane) = (row("Current"), row("DIO3"));
+        let width = (plot.end - plot.start) as u32 - 20;
+        // The reading the graph shows for a row, by its name, from the AccessKit tree.
         let reading = |h: &Harness<'_, Bench>, row: &str| {
             h.query_all_by_role(egui::Role::Label)
                 .filter_map(|n| {
@@ -3954,9 +3956,9 @@ mod tests {
         let frame = Duration::from_secs_f64(1.0 / 60.0);
         let runs = [
             ("off the graph", None, false, ""),
-            ("sweeping the trace", Some(trace), false, "I: "),
+            ("sweeping the trace", Some(trace), false, "Current: "),
             ("sweeping DIO3", Some(lane), false, "DIO3: "),
-            ("resting on the trace", Some(trace), true, "I: "),
+            ("resting on the trace", Some(trace), true, "Current: "),
             ("resting on DIO3", Some(lane), true, "DIO3: "),
         ];
         for (name, at, rest, row) in runs {

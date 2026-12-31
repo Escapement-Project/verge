@@ -3,20 +3,19 @@
 //! recording, the target's supply, the pins, and which probe it is. What a control needs explained
 //! or asked stands in the sheet it opens.
 
+use super::controls::*;
 use super::*;
-use egui::{Color32, Rect, Response, Sense, StrokeKind, UiBuilder, WidgetInfo, pos2};
-use escapement_tickwave_egui::icons::{self, Mark};
+use egui::{Rect, Response, Sense, TextWrapMode, UiBuilder, WidgetInfo, pos2};
+use escapement_tickwave_egui::icons::Mark;
 use escapement_tickwave_egui::sheet::{self, Entry, Sheet, Stands};
 use escapement_tickwave_egui::view::{Cache, Drawn, Query};
 use escapement_tickwave_egui::{
-    CursorTool, CursorTools, Goes, Overview, SmallRecording, TraceState, modal,
+    CursorTool, CursorTools, Goes, Overview, SmallRecording, TraceState,
 };
 use std::collections::HashMap;
 
 /// The foot's height, as tickwave's.
 const FOOT: f32 = 44.0;
-/// How tall a control at the foot is.
-const TALL: f32 = 28.0;
 /// The widest the list of recordings gets while none is open.
 const LISTED: f32 = 720.0;
 /// How tall a recording is in that list, and how wide it is drawn.
@@ -24,76 +23,6 @@ const LINE: f32 = 44.0;
 const DRAWN: f32 = 300.0;
 /// How long a window rests before Back goes to it.
 const RESTS: f64 = 0.4;
-
-/// The figures of a stretch, by their names in `READINGS`.
-const FIGURES: [&str; 8] = [
-    "duration", "mean", "min", "peak", "voltage", "power", "charge", "energy",
-];
-/// How wide the shelf has to be to say it all in one table.
-const ONE_TABLE: f32 = 1480.0;
-const LIFE: &str = "At the average current over whole wake-up periods. A part of one at the end \
-                    would count its wake-up for all of it, or miss it.";
-const WAKES: &str = "Found in the current once the recording has ended. A wake-up starts where it \
-                     passes the recording's average, and ends halfway back to what the board draws \
-                     in between. These are averages over all of them.";
-
-/// A row of the shelf: what the board did over a recording or a part of one.
-#[derive(Clone)]
-pub(super) struct Row {
-    pub(super) whose: &'static str,
-    /// Which recording it is or which part, and on which range it was read.
-    pub(super) about: String,
-    /// The current on average.
-    mean: Option<f64>,
-    /// None where there is nothing to say of how the board sleeps.
-    rhythm: Option<Rhythm>,
-    figures: Vec<String>,
-    /// The seconds no sample covers.
-    unmeasured: Option<f64>,
-}
-
-impl Row {
-    /// Its battery life and wake-ups. The wake-ups whose longest the user asks to see, where it
-    /// `shows` that.
-    fn sleeps(&self, ui: &mut Ui, battery: f64, shows: bool, wakes: bool) -> Option<Cycle> {
-        let wakes = if wakes { &RHYTHM[..] } else { &[] };
-        let Some(rhythm) = self.rhythm else {
-            for _ in 0..=wakes.len() {
-                ui.label("");
-            }
-            return None;
-        };
-        let life = rhythm.mean.map(|mean| battery_life(battery, mean));
-        figure(ui, life.as_deref().unwrap_or("–"));
-        let mut asked = None;
-        for (name, value) in wakes {
-            match rhythm.cycle {
-                None => figure(ui, "…"),
-                Some(None) => figure(ui, "–"),
-                Some(Some(cycle)) if *name == "Longest" && shows => {
-                    let says = format!("Shows it, at {:.2} s.", cycle.longest_at);
-                    let words = value(&cycle);
-                    let by = link(ui, Role::Figures, &words).on_hover_text(says);
-                    if named(by, &format!("{words}, show the longest")).clicked() {
-                        asked = Some(cycle);
-                    }
-                }
-                Some(Some(cycle)) => figure(ui, &value(&cycle)),
-            }
-        }
-        asked
-    }
-}
-
-const A_TO_B: &str = "A to B";
-
-/// A recording of pins' figures: how `long` it is, and how often each pin changed.
-fn pin_line(long: String, changes: Option<Vec<u64>>) -> Vec<String> {
-    let changes = changes.unwrap_or_default();
-    std::iter::once(long)
-        .chain(changes.iter().map(ToString::to_string))
-        .collect()
-}
 
 /// Why this probe records no current.
 fn pins_only(status: &Status) -> Option<&'static str> {
@@ -111,7 +40,7 @@ fn pins_only(status: &Status) -> Option<&'static str> {
 
 /// What drops down from a control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Open {
+pub(super) enum Open {
     /// The recording, by its name.
     Recording,
     Rows,
@@ -126,15 +55,15 @@ enum Open {
 
 /// What the page keeps from frame to frame.
 pub(super) struct Page {
-    open: Option<Open>,
+    pub(super) open: Option<Open>,
     /// The quantities with a row.
     rows: Vec<Quantity>,
     pub(super) traces: Vec<TraceState>,
-    shelf: bool,
+    pub(super) shelf: bool,
     /// How tall the shelf's figures were, which it keeps while the next recording's are read.
-    figures: f32,
+    pub(super) figures: f32,
     /// Whether A to B has a row of wake-ups.
-    part_sleeps: bool,
+    pub(super) part_sleeps: bool,
     trail: Trail,
     /// The recordings in the list, in small; None for one that can't be read.
     small: HashMap<PathBuf, Option<Small>>,
@@ -321,7 +250,7 @@ impl Bench {
     }
 
     /// Shows the sheet `which` of `by` while it is open. `by` opens and shuts it.
-    fn sheet(
+    pub(super) fn sheet(
         &mut self,
         ui: &Ui,
         by: &Response,
@@ -459,7 +388,7 @@ impl Bench {
             true,
             self.page.open == Some(Open::Settings),
         );
-        let by = named(by, "How to record");
+        let by = valued(by, "How to record", &words);
         self.sheet(
             ui,
             &by,
@@ -563,12 +492,7 @@ impl Bench {
         let open = self.page.open == Some(Open::Pins);
         const EACH: f32 = 14.0;
         let words = text(Role::Body, "Pins").color(face.ink_2);
-        let words = egui::WidgetText::from(words).into_galley(
-            ui,
-            Some(egui::TextWrapMode::Extend),
-            f32::INFINITY,
-            egui::TextStyle::Body,
-        );
+        let words = laid(ui, words, TextWrapMode::Extend, 0.0);
         let count = status.dio.as_ref().map_or(0, |d| d.pins.count_ones());
         let wide = 10.0 + words.size().x + 8.0 + count as f32 * EACH + 20.0;
         let (rect, by) = ui.allocate_exact_size(vec2(wide, TALL), Sense::click());
@@ -596,7 +520,8 @@ impl Bench {
             }
         }
         chevron(ui, pos2(rect.right() - 12.0, rect.center().y), open);
-        let by = named(by, "Pins").on_hover_text(says.trim_end());
+        let says = says.trim_end();
+        let by = valued(by, "Pins", &says.replace('\n', ", ")).on_hover_text(says);
         self.sheet(ui, &by, Open::Pins, "Pins", Stands::Under, |b, ui, _| {
             b.pins_sheet(ui, status, chosen, backend);
         });
@@ -712,7 +637,8 @@ impl Bench {
         } else {
             "Shows the figures."
         };
-        if named(by, "Figures").on_hover_text(says).clicked() {
+        let by = valued(by, "Figures", life.as_deref().unwrap_or_default());
+        if by.on_hover_text(says).clicked() {
             self.page.shelf = !self.page.shelf;
         }
     }
@@ -826,7 +752,7 @@ impl Bench {
         let name = chosen.map_or_else(|| "Choose a probe".to_owned(), who);
         let open = self.page.open == Some(Open::Probe);
         let by = entry(ui, None, &[(&name, chosen.is_some())], true, open);
-        let by = named(by, "Probe");
+        let by = valued(by, "Probe", &name);
         self.sheet(ui, &by, Open::Probe, "Probe", Stands::Under, |b, ui, p| {
             b.probe_sheet(ui, p, units, chosen, selected);
         });
@@ -1180,13 +1106,8 @@ impl Bench {
                 ui.painter()
                     .text(at, egui::Align2::RIGHT_CENTER, long, font, face.ink_2);
             }
-            let words = egui::WidgetText::from(text(Role::Body, &*name).color(face.ink));
-            let words = words.into_galley(
-                ui,
-                Some(egui::TextWrapMode::Truncate),
-                wide - drawn - 90.0,
-                egui::TextStyle::Body,
-            );
+            let words = text(Role::Body, &*name).color(face.ink);
+            let words = laid(ui, words, TextWrapMode::Truncate, wide - drawn - 90.0);
             let at = pos2(rect.left(), rect.center().y - words.size().y / 2.0);
             ui.painter().galley(at, words, face.ink);
             let at = Rect::from_min_max(pos2(rect.right() - drawn, rect.top()), rect.max);
@@ -1340,291 +1261,6 @@ impl Bench {
         });
     }
 
-    // The shelf: the figures.
-
-    fn shelf(&mut self, ui: &mut Ui) {
-        let face = style::face(ui.ctx());
-        let edge = ui.max_rect().expand2(vec2(20.0, 12.0));
-        ui.painter()
-            .hline(edge.x_range(), edge.top(), Stroke::new(1.0, face.hair));
-        let rows = self.shelf_rows();
-        let (Some(whole), Some(channels)) = (rows.first(), &self.channels) else {
-            ui.set_min_height(self.page.figures);
-            quiet(ui, "Reading…");
-            return;
-        };
-        let names: Vec<String> = if channels.i.is_some() {
-            FIGURES.map(sentence_case).to_vec()
-        } else {
-            // Counted once the recording is finished.
-            let pins = channels.pins.iter().filter(|_| self.live.is_none());
-            let changes = pins.map(|pin| format!("{pin} changes"));
-            std::iter::once("Duration".to_owned())
-                .chain(changes)
-                .collect()
-        };
-        // Wake-ups have their columns once there are any, and so has time that wasn't measured. A
-        // window that follows a recording runs a little ahead of it.
-        let sleeps = channels.i.is_some();
-        let wakes =
-            (rows.iter()).any(|row| row.rhythm.is_some_and(|r| r.cycle.flatten().is_some()));
-        let missing = |row: &Row| row.unmeasured.is_some_and(|s| s > 0.0);
-        let holes = missing(whole) || (self.live.is_none() && rows.iter().any(missing));
-        // The part's row of wake-ups comes and goes only between drags, for the same reason.
-        if !ui.input(|i| i.pointer.any_down()) {
-            let part = rows.iter().find(|row| row.whose == A_TO_B);
-            self.page.part_sleeps = part.is_some_and(|row| row.rhythm.is_some());
-        }
-        let part_sleeps = self.page.part_sleeps;
-        let sleeping = |row: &Row| match row.whose {
-            A_TO_B => part_sleeps,
-            _ => row.rhythm.is_some(),
-        };
-        let note = (rows.iter().find(|row| row.whose == "Compared"))
-            .and_then(|kept| Some(change(whole.mean? / kept.mean?)));
-        let mut longest = None;
-        let mut ends = None;
-        let battery = &mut self.battery;
-        let mut table = |ui: &mut Ui, sleeps: bool, figures: bool| {
-            let id = ("shelf", sleeps, figures);
-            egui::Grid::new(id)
-                .spacing(vec2(space::M, 5.0))
-                .show(ui, |ui| {
-                    ui.label("");
-                    if sleeps {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            let name = label(ui, "Battery").on_hover_text(LIFE);
-                            let field = egui::DragValue::new(battery).range(1.0..=1e6);
-                            ui.add(field.max_decimals(1).suffix(" mAh"))
-                                .labelled_by(name.id);
-                        });
-                        for (name, _) in RHYTHM.iter().filter(|_| wakes) {
-                            label(ui, name).on_hover_text(WAKES);
-                        }
-                    }
-                    if figures {
-                        for name in &names {
-                            label(ui, name);
-                        }
-                        if holes {
-                            label(ui, "Unmeasured");
-                        }
-                    }
-                    ui.end_row();
-                    for row in rows.iter().filter(|row| figures || sleeping(row)) {
-                        let whose = if row.whose == A_TO_B && figures {
-                            let by = named(link(ui, Role::Label, row.whose), row.whose);
-                            ends = Some(by.clone());
-                            by
-                        } else {
-                            label(ui, row.whose)
-                        };
-                        if !row.about.is_empty() {
-                            whose.on_hover_text(&row.about);
-                        }
-                        if sleeps {
-                            let shows = row.whose != "Compared";
-                            if let Some(cycle) = row.sleeps(ui, *battery, shows, wakes) {
-                                longest = Some(cycle);
-                            }
-                        }
-                        if figures {
-                            for words in &row.figures {
-                                figure(ui, words);
-                            }
-                            if holes {
-                                let (words, ink) = match row.unmeasured {
-                                    Some(s) if s > 0.0 => (si(s, "s"), face.attention_ink),
-                                    Some(_) => ("none".to_owned(), face.ink_2),
-                                    None => (String::new(), face.ink),
-                                };
-                                ui.label(text(Role::Figures, words).color(ink));
-                            }
-                            if let Some(note) = note.as_ref().filter(|_| row.whose == "Compared") {
-                                ui.label(text(Role::Label, note).color(face.ink_2));
-                            }
-                        }
-                        ui.end_row();
-                    }
-                });
-        };
-        if !wakes || ui.available_width() >= ONE_TABLE {
-            table(ui, sleeps, true);
-        } else {
-            table(ui, true, false);
-            ui.add_space(space::S);
-            table(ui, false, true);
-        }
-        self.page.figures = ui.min_rect().height();
-        if let Some(cycle) = longest {
-            self.show_longest(&cycle);
-        }
-        if let Some(by) = ends {
-            self.sheet(ui, &by, Open::Ends, "A and B", Stands::Under, |b, ui, p| {
-                b.ends_sheet(ui, p);
-            });
-        }
-    }
-
-    /// The shelf's rows, the whole recording first; none until it is read.
-    pub(super) fn shelf_rows(&mut self) -> Vec<Row> {
-        let (Some(answer), Some(whole)) = (self.answer_now(), self.whole_row()) else {
-            return Vec::new();
-        };
-        let mut rows = vec![whole];
-        let pairs = self.channels.as_ref().is_some_and(|c| c.i.is_some());
-        rows.extend(self.compared.clone().filter(|_| pairs).map(|kept| Row {
-            whose: "Compared",
-            ..kept
-        }));
-        // One part, whichever: a row that came with B would move the graph under the drag that
-        // places it.
-        if let [Some(a), Some(b)] = self.cursors.ticks() {
-            let part = a.min(b)..a.max(b);
-            let read = answer.statistics.get(1).filter(|s| s.interval == part);
-            rows.extend(self.part(A_TO_B, &part, read));
-        } else if let Some(window) = answer.statistics.first() {
-            // What the window shows beside the recording is no part of it.
-            let all = answer.extent.clone().unwrap_or(window.interval.clone());
-            let from = window.interval.start.max(all.start);
-            let seen = from..window.interval.end.min(all.end).max(from);
-            let mut part = self.part("In view", &seen, Some(window));
-            if let Some(part) = &mut part
-                && seen == all
-            {
-                part.figures.fill(String::new());
-                part.figures[0] = "all of it".to_owned();
-                part.unmeasured = None;
-            }
-            rows.extend(part);
-        }
-        rows
-    }
-
-    /// The row of `part` of the recording, from what was `read` of it.
-    fn part(
-        &mut self,
-        whose: &'static str,
-        part: &Range<i64>,
-        read: Option<&Statistics>,
-    ) -> Option<Row> {
-        let range = self.read_on(part);
-        let changes = self.pin_changes(part);
-        let channels = self.channels.as_ref()?;
-        let long = si(channels.seconds(part.end - part.start), "s");
-        let reading = read.map(|s| Reading::new(s, channels));
-        let current = reading.as_ref().and_then(|r| r.current);
-        let figures = if channels.i.is_none() {
-            pin_line(long, changes)
-        } else if part.is_empty() {
-            vec!["–".to_owned(); FIGURES.len()]
-        } else {
-            let value = |name| {
-                if name == "duration" {
-                    return long.clone();
-                }
-                let value = READINGS.iter().find(|(n, _)| *n == name);
-                let value = value.expect("a reading's name").1;
-                reading.as_ref().map_or_else(|| "…".to_owned(), value)
-            };
-            FIGURES.map(value).to_vec()
-        };
-        let [from, to] = [part.start, part.end].map(|at| marker_time(channels.seconds(at)));
-        let how = how(range, channels);
-        Some(Row {
-            whose,
-            about: [format!("{from} to {to}"), how].join("\n"),
-            mean: current.and_then(ChannelStatistics::mean),
-            rhythm: self.rhythm_of(part).filter(|_| whose == A_TO_B),
-            figures,
-            // Time outside the recording counts too: the duration is all of the part.
-            unmeasured: current.map(|c| c.unmeasured(part, part).as_f64() / channels.rate),
-        })
-    }
-
-    /// The whole recording's row.
-    fn whole_row(&mut self) -> Option<Row> {
-        let about = self.name();
-        if self.channels.as_ref()?.i.is_none() {
-            let extent = self.answer_now()?.extent.clone()?;
-            let changes = self.pin_changes(&extent);
-            let channels = self.channels.as_ref()?;
-            let long = si(channels.seconds(extent.end - extent.start), "s");
-            return Some(Row {
-                whose: "Recording",
-                about,
-                mean: None,
-                rhythm: None,
-                figures: pin_line(long, changes),
-                unmeasured: None,
-            });
-        }
-        let (whole, channels) = (self.whole.as_ref()?, self.channels.as_ref()?);
-        let over = |of: f64| (whole.measured > 0.0).then_some(of / whole.measured);
-        let words = |value: Option<f64>, unit| value.map_or("…".to_owned(), |v| si(v, unit));
-        let long = channels.seconds(whole.ticks.end - whole.ticks.start);
-        let missing = long - whole.measured;
-        Some(Row {
-            whose: "Recording",
-            about: [about, how(whole.read_on, channels)].join("\n"),
-            mean: whole.mean(),
-            rhythm: self.rhythm(),
-            figures: vec![
-                si(long, "s"),
-                words(whole.mean(), "A"),
-                words(whole.least, "A"),
-                words(whole.peak, "A"),
-                words(over(whole.volt_seconds), "V"),
-                words(over(whole.joules), "W"),
-                si(whole.coulombs, "C"),
-                si(whole.joules, "J"),
-            ],
-            // Less than a tick is what the sums round off.
-            unmeasured: Some(if missing * channels.rate < 1.0 {
-                0.0
-            } else {
-                missing
-            }),
-        })
-    }
-
-    /// Where A and B stand, to be typed exactly.
-    fn ends_sheet(&mut self, ui: &mut Ui, p: &Palette) {
-        let (Some(channels), [Some(a), Some(b)]) = (&self.channels, self.cursors.ticks()) else {
-            return;
-        };
-        let mut ends = [a.min(b), a.max(b)].map(|at| channels.seconds(at));
-        let mut typed = false;
-        egui::Grid::new("bench-ends")
-            .num_columns(2)
-            .spacing(vec2(space::M, space::S))
-            .show(ui, |ui| {
-                for (name, end) in ["From", "To"].into_iter().zip(&mut ends) {
-                    let name = label(ui, name);
-                    let field = egui::DragValue::new(end).speed(0.001).max_decimals(6);
-                    let field = ui.add(field.suffix(" s")).labelled_by(name.id);
-                    typed |= field.changed();
-                    ui.end_row();
-                }
-            });
-        if typed {
-            let [a, b] = ends.map(|at| channels.ticks(at));
-            place(&mut self.cursors, a.min(b)..a.max(b));
-        }
-        ui.add_space(space::S);
-        let part = self.cursors.stretch();
-        let none = part.is_none().then_some("A and B stand at the same time.");
-        if Entry::new(Mark::Find, "Zoom to it").off(none).show(ui, p)
-            && let Some(part) = part
-        {
-            self.state.window = Window::At(part);
-        }
-        if Entry::new(Mark::Shut, "Take A and B away").show(ui, p) {
-            self.cursors.clear();
-        }
-    }
-
     // Questions, each in a dialog.
 
     fn questions(&mut self, ui: &Ui, chosen: Option<&Unit>, backend: &mut dyn Backend) {
@@ -1708,369 +1344,5 @@ impl Bench {
                 _ => {}
             }
         }
-    }
-}
-
-/// Asks `title` in a dialog. `Some(true)` for `yes`, `Some(false)` for Back.
-fn ask(ui: &Ui, title: &str, words: &str, yes: &str) -> Option<bool> {
-    let p = palette(style::face(ui.ctx()));
-    let shown = modal::show(
-        ui.ctx(),
-        &p,
-        egui::Id::unique("bench-question"),
-        460.0,
-        |ui| {
-            modal::title(ui, &p, title);
-            ui.add(egui::Label::new(text(Role::Body, words).color(p.ink)).wrap());
-            modal::buttons(ui, &["Back", yes], |ui| {
-                let back = ui.button("Back").clicked();
-                let yes = modal::primary(ui, &p, true, yes);
-                crate::app::opened(ui, &yes);
-                match (yes.clicked(), back) {
-                    (true, _) => Some(true),
-                    (_, true) => Some(false),
-                    _ => None,
-                }
-            })
-        },
-    );
-    shown.inner.or(shown.should_close().then_some(false))
-}
-
-// The page's own controls.
-
-/// What a control the size of its words has in front of them.
-enum Sign {
-    Dot,
-    Square,
-}
-
-fn named(by: Response, name: &str) -> Response {
-    let (enabled, words) = (by.enabled(), name.to_owned());
-    by.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, &words));
-    by
-}
-
-/// A line between two things at the foot.
-fn apart(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(17.0, TALL), Sense::hover());
-    let line = Stroke::new(1.0, style::face(ui.ctx()).hair);
-    ui.painter().vline(
-        rect.center().x,
-        rect.shrink2(vec2(0.0, 5.0)).y_range(),
-        line,
-    );
-}
-
-fn wash(ui: &Ui, rect: Rect, by: &Response, open: bool) {
-    if open || by.hovered() || by.is_pointer_button_down_on() {
-        ui.painter()
-            .rect_filled(rect, 6.0, style::face(ui.ctx()).wash());
-    }
-    if by.has_focus() {
-        let ring = Stroke::new(1.5, style::face(ui.ctx()).ink);
-        ui.painter()
-            .rect_stroke(rect, 6.0, ring, StrokeKind::Inside);
-    }
-}
-
-fn chevron(ui: &Ui, at: egui::Pos2, open: bool) {
-    let y = if open { -2.0 } else { 2.0 };
-    let points = [at + vec2(-3.5, -y), at + vec2(0.0, y), at + vec2(3.5, -y)];
-    let line = Stroke::new(1.4, style::face(ui.ctx()).ink_2);
-    ui.painter().add(egui::Shape::line(points.to_vec(), line));
-}
-
-/// Words that can be pressed, with no edge until the pointer is on them. `true` beside a bit has it
-/// as a figure.
-fn entry(
-    ui: &mut Ui,
-    mark: Option<Mark>,
-    bits: &[(&str, bool)],
-    drops: bool,
-    open: bool,
-) -> Response {
-    let face = style::face(ui.ctx());
-    let mut job = egui::text::LayoutJob::default();
-    for (k, (words, figure)) in bits.iter().enumerate() {
-        let role = if *figure { Role::Figures } else { Role::Body };
-        let lead = if k == 0 { 0.0 } else { 7.0 };
-        let ink = if *figure || open || bits.len() == 1 {
-            face.ink
-        } else {
-            face.ink_2
-        };
-        job.append(
-            words,
-            lead,
-            egui::TextFormat {
-                font_id: role.font(),
-                color: ink,
-                valign: egui::Align::Center,
-                ..Default::default()
-            },
-        );
-    }
-    let before = if mark.is_some() {
-        icons::ROOM + 7.0
-    } else {
-        0.0
-    };
-    let after = if drops { 16.0 } else { 0.0 };
-    let room = (ui.available_width() - before - after - 20.0).max(20.0);
-    let words = egui::WidgetText::from(job).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Truncate),
-        room,
-        egui::TextStyle::Body,
-    );
-    let size = vec2(20.0 + before + words.size().x + after, TALL);
-    let (rect, by) = ui.allocate_exact_size(size, Sense::click());
-    wash(ui, rect, &by, open);
-    let mut x = rect.left() + 10.0;
-    if let Some(mark) = mark {
-        let at = pos2(x + icons::ROOM / 2.0, rect.center().y);
-        icons::draw(ui.painter(), mark, at, face.ink_2);
-        x += before;
-    }
-    let at = pos2(x, rect.center().y - words.size().y / 2.0);
-    ui.painter().galley(at, words, face.ink);
-    if drops {
-        chevron(ui, pos2(rect.right() - 12.0, rect.center().y), open);
-    }
-    let all: Vec<&str> = bits.iter().map(|(words, _)| *words).collect();
-    named(by, &all.join(" "))
-}
-
-/// The page's main action, filled with ink. `off` says why it can't be pressed.
-fn main_button(ui: &mut Ui, words: &str, sign: Sign, off: Option<&str>) -> Response {
-    let face = style::face(ui.ctx());
-    let galley = egui::WidgetText::from(text(Role::Action, words)).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Extend),
-        f32::INFINITY,
-        egui::TextStyle::Button,
-    );
-    let size = vec2(galley.size().x + 40.0, TALL);
-    let sense = if off.is_none() {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, by) = ui.allocate_exact_size(size, sense);
-    let ground = match (off, by.hovered()) {
-        (Some(_), _) => face.raised,
-        (None, true) => face.ink_2,
-        (None, false) => face.ink,
-    };
-    let ink = if off.is_some() { face.ink_2 } else { face.page };
-    ui.painter().rect_filled(rect, 6.0, ground);
-    let at = pos2(rect.left() + 17.0, rect.center().y);
-    match sign {
-        Sign::Dot => {
-            ui.painter().circle_filled(at, 4.5, ink);
-        }
-        Sign::Square => {
-            let square = Rect::from_center_size(at, vec2(8.5, 8.5));
-            ui.painter().rect_filled(square, 1.0, ink);
-        }
-    }
-    let at = pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0);
-    ui.painter()
-        .galley_with_override_text_color(at, galley, ink);
-    if by.has_focus() {
-        let ring = Stroke::new(1.5, face.ink);
-        ui.painter()
-            .rect_stroke(rect.expand(2.5), 8.0, ring, StrokeKind::Outside);
-    }
-    let by = named(by, words);
-    match off {
-        Some(why) => by.on_hover_text(why),
-        None => by,
-    }
-}
-
-/// An on and off switch called `name`.
-fn switch(ui: &mut Ui, name: &str, on: bool) -> Response {
-    let face = style::face(ui.ctx());
-    let (rect, by) = ui.allocate_exact_size(vec2(32.0, TALL), Sense::click());
-    let track = Rect::from_center_size(rect.center(), vec2(32.0, 18.0));
-    let (ground, edge, knob) = if on {
-        (face.ink, face.ink, face.page)
-    } else {
-        (Color32::TRANSPARENT, face.rule, face.ink_2)
-    };
-    ui.painter().rect(
-        track,
-        9.0,
-        ground,
-        Stroke::new(1.0, edge),
-        StrokeKind::Inside,
-    );
-    let x = if on {
-        track.right() - 9.0
-    } else {
-        track.left() + 9.0
-    };
-    ui.painter()
-        .circle_filled(pos2(x, track.center().y), 5.5, knob);
-    if by.has_focus() || by.hovered() {
-        let ring = Stroke::new(1.0, face.ink_2);
-        ui.painter()
-            .rect_stroke(track.expand(2.0), 11.0, ring, StrokeKind::Outside);
-    }
-    by.widget_info(|| WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), on, name));
-    by
-}
-
-/// One of a few short choices in a row.
-fn pill(ui: &mut Ui, words: &str, on: bool) -> Response {
-    let face = style::face(ui.ctx());
-    let ink = if on { face.page } else { face.ink };
-    let galley = egui::WidgetText::from(text(Role::Body, words)).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Extend),
-        f32::INFINITY,
-        egui::TextStyle::Body,
-    );
-    let (rect, by) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 24.0), Sense::click());
-    if on {
-        ui.painter().rect_filled(rect, 12.0, face.ink);
-    } else {
-        wash(ui, rect, &by, false);
-        ui.painter()
-            .rect_stroke(rect, 12.0, Stroke::new(1.0, face.hair), StrokeKind::Inside);
-    }
-    let at = rect.center() - galley.size() / 2.0;
-    ui.painter()
-        .galley_with_override_text_color(at, galley, ink);
-    by.widget_info(|| WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, words));
-    by
-}
-
-/// One of several, with what it means under it.
-fn option(ui: &mut Ui, p: &Palette, words: &str, says: &str, on: bool) -> Response {
-    let radio = egui::Role::RadioButton;
-    line(ui, p, (radio, words, says), on, |ui, at, ink| {
-        ui.painter().circle_stroke(at, 6.0, Stroke::new(1.3, ink));
-        if on {
-            ui.painter().circle_filled(at, 3.2, ink);
-        }
-    })
-}
-
-/// Shown or not, with what it is under it.
-fn tick(ui: &mut Ui, p: &Palette, words: &str, says: &str, on: bool) -> Response {
-    let check = egui::Role::CheckBox;
-    line(ui, p, (check, words, says), on, |ui, at, ink| {
-        let square = Rect::from_center_size(at, vec2(12.0, 12.0));
-        ui.painter()
-            .rect_stroke(square, 2.0, Stroke::new(1.3, ink), StrokeKind::Inside);
-        if on {
-            icons::sized(ui.painter(), (Mark::Done, 10.0), at, ink);
-        }
-    })
-}
-
-fn line(
-    ui: &mut Ui,
-    p: &Palette,
-    (role, words, says): (egui::Role, &str, &str),
-    on: bool,
-    sign: impl FnOnce(&Ui, egui::Pos2, Color32),
-) -> Response {
-    let wide = ui.available_width();
-    let laid = |rich: egui::RichText| {
-        egui::WidgetText::from(rich).into_galley(
-            ui,
-            Some(egui::TextWrapMode::Wrap),
-            wide - 24.0,
-            egui::TextStyle::Body,
-        )
-    };
-    let (words_, says_) = (laid(text(Role::Body, words)), laid(text(Role::Label, says)));
-    let tall = words_.size().y + says_.size().y + 14.0;
-    let (rect, by) = ui.allocate_exact_size(vec2(wide, tall), Sense::click());
-    wash(ui, rect.expand2(vec2(8.0, 0.0)), &by, false);
-    let dim = |ink: Color32| {
-        if ui.is_enabled() {
-            ink
-        } else {
-            ink.gamma_multiply(0.5)
-        }
-    };
-    let top = rect.top() + 6.0;
-    let at = pos2(rect.left() + 8.0, top + words_.size().y / 2.0);
-    sign(ui, at, dim(if on { p.ink } else { p.ink_2 }));
-    let under = top + words_.size().y + 1.0;
-    ui.painter()
-        .galley_with_override_text_color(pos2(rect.left() + 24.0, top), words_, dim(p.ink));
-    ui.painter().galley_with_override_text_color(
-        pos2(rect.left() + 24.0, under),
-        says_,
-        dim(p.ink_2),
-    );
-    let name = match says {
-        "" => words.to_owned(),
-        says => format!("{words}, {says}"),
-    };
-    by.widget_info(|| WidgetInfo::selected(role, ui.is_enabled(), on, &*name));
-    by
-}
-
-/// A marker in the list: when it came, and what it says.
-fn marker_line(ui: &mut Ui, at: &str, says: &str, on: bool) -> Response {
-    let face = style::face(ui.ctx());
-    let (rect, by) = ui.allocate_exact_size(vec2(ui.available_width(), TALL), Sense::click());
-    wash(ui, rect.expand2(vec2(8.0, 0.0)), &by, on);
-    let piece = |words: &str, role, ink| {
-        let words = egui::WidgetText::from(text(role, words).color(ink));
-        let truncate = Some(egui::TextWrapMode::Truncate);
-        words.into_galley(ui, truncate, rect.width() - 110.0, egui::TextStyle::Body)
-    };
-    for (x, words) in [
-        (0.0, piece(at, Role::Figures, face.ink)),
-        (110.0, piece(says, Role::Body, face.ink_2)),
-    ] {
-        let at = pos2(rect.left() + x, rect.center().y - words.size().y / 2.0);
-        ui.painter().galley(at, words, face.ink);
-    }
-    let name = format!("{at} · {says}");
-    by.widget_info(|| WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, &name));
-    by
-}
-
-fn quiet(ui: &mut Ui, words: &str) {
-    let ink = style::face(ui.ctx()).ink_2;
-    ui.add(egui::Label::new(text(Role::Body, words).color(ink)).wrap());
-}
-
-/// Words that lead to what they say.
-fn link(ui: &mut Ui, role: Role, words: &str) -> Response {
-    let face = style::face(ui.ctx());
-    let rich = text(role, words).color(face.ink);
-    let by = ui.add(egui::Label::new(rich).sense(Sense::click()));
-    let y = by.rect.bottom() - 0.5;
-    let ink = if by.hovered() || by.has_focus() {
-        face.ink
-    } else {
-        face.ink_2
-    };
-    ui.painter()
-        .hline(by.rect.x_range(), y, Stroke::new(1.0, ink));
-    by.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-fn figure(ui: &mut Ui, words: &str) {
-    let ink = style::face(ui.ctx()).ink;
-    ui.label(text(Role::Figures, words).color(ink));
-}
-
-/// 25,000 as "25k".
-fn thousands(rate: u32) -> String {
-    if rate.is_multiple_of(1000) {
-        format!("{}k", rate / 1000)
-    } else {
-        rate.to_string()
     }
 }
